@@ -1,0 +1,59 @@
+========== INVENTAIRE HOLO-RESOLUTION ==========
+Racine : C:\Users\Utilisateur\holo_resolution
+Nombre de fichiers : 44
+Date : 2026-12-15 00:43:42
+
+========== REPERTOIRES PRINCIPAUX ==========
+[DOSSIER] __pycache__
+[DOSSIER] .venv
+[DOSSIER] natview_pilot
+[DOSSIER] natview_pilot_dme
+[DOSSIER] tests
+
+========== REPARTITION PAR EXTENSION ==========
+.bak                    5 fichiers
+.gz                     2 fichiers
+.json                   6 fichiers
+.md                     2 fichiers
+.py                    22 fichiers
+.set                    2 fichiers
+.tsv                    2 fichiers
+.txt                    1 fichiers
+.vmrk                   1 fichiers
+.zip                    1 fichiers
+
+========== GRAPHIQUES ET VISUELS ==========
+
+========== SCRIPTS ET RAPPORTS ==========
+audit_natview_timing.py | 21,4 Ko
+bures_geometry.py | 8,2 Ko
+channel_interface.py | 5,2 Ko
+chrono_llm_engine.py | 22,4 Ko
+coherence_distillation.py | 5,1 Ko
+coherence_measures.py | 4,6 Ko
+h1_invariance_relationnelle.py | 21,1 Ko
+inspect_natview_pilot.py | 7,1 Ko
+inspect_natview.py | 28,9 Ko
+morpho_jnd_volume_coupling.py | 26,2 Ko
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_bold.json | 1,9 Ko
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_eeg.json | 0,5 Ko
+natview_pilot_inspection.json | 6,9 Ko
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_bold.json | 1,9 Ko
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_eeg.json | 0,6 Ko
+natview_timing_audit.json | 158,4 Ko
+pure_state_geometry.py | 4,8 Ko
+quantum_channels.py | 5,1 Ko
+README.md | 20,9 Ko
+README.phase1-original.md | 3,9 Ko
+tests\test_bures_geometry.py | 6,5 Ko
+tests\test_channel_interface.py | 4,6 Ko
+tests\test_chrono_llm_engine.py | 10,9 Ko
+tests\test_coherence_distillation.py | 4,6 Ko
+tests\test_coherence_measures.py | 4,9 Ko
+tests\test_morpho_jnd_volume_coupling.py | 12,3 Ko
+tests\test_pure_state_geometry.py | 4,9 Ko
+tests\test_quantum_channels.py | 3,9 Ko
+tests\test_topological_invariants.py | 5,1 Ko
+topological_invariants.py | 5,3 Ko
+
+========== FIN INVENTAIRE ==========

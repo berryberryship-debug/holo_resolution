@@ -1,0 +1,1543 @@
+============================================================
+RAPPORT D'INVENTAIRE — HOLO-RÉSOLUTION
+Date : 2026-12-15 20:27:22
+Dossier : C:\Users\Utilisateur\holo_resolution
+============================================================
+
+1. STATISTIQUES GENERALES
+Fichiers totaux : 5579
+Fichiers projet hors .venv/.git/cache : 604
+Fichiers environnement .venv : 4944
+Fichiers Git : 0
+
+2. CONTENU DE LA RACINE
+[DOSSIER] __pycache__
+[DOSSIER] .pytest_cache
+[DOSSIER] .venv
+[DOSSIER] .venv-1
+[FICHIER] arborescence_complete.txt — 288.49 KB
+[FICHIER] audit_natview_timing.py — 21.37 KB
+[FICHIER] bures_geometry.py — 8.17 KB
+[FICHIER] bures_geometry.py.pre_ndarray.bak — 7.72 KB
+[FICHIER] channel_interface.py — 5.18 KB
+[FICHIER] chrono_llm_engine.py — 22.41 KB
+[FICHIER] coherence_distillation.py — 5.09 KB
+[FICHIER] coherence_measures.py — 4.6 KB
+[FICHIER] h1_invariance_relationnelle.py — 21.12 KB
+[FICHIER] holo_resolution_audit.zip — 42.92 KB
+[DOSSIER] holo_resolution_results
+[FICHIER] holo_resolution_v3.py — 22.05 KB
+[FICHIER] holo_resolution_v4.py — 46.08 KB
+[FICHIER] holo_resolution_v5_1.py — 39.6 KB
+[FICHIER] holo_resolution_v5.py — 28.53 KB
+[FICHIER] holo_resolution_v6.py — 29.3 KB
+[FICHIER] holo_resolution_v7.py — 47.01 KB
+[FICHIER] inspect_natview_pilot.py — 7.11 KB
+[FICHIER] inspect_natview.py — 28.89 KB
+[FICHIER] inventaire_holo_resolution.txt — 2.14 KB
+[FICHIER] morpho_jnd_volume_coupling.py — 26.2 KB
+[FICHIER] morpho_jnd_volume_coupling.py.pre_hermite.bak — 23.08 KB
+[DOSSIER] natview_pilot
+[DOSSIER] natview_pilot_dme
+[FICHIER] natview_pilot_inspection.json — 6.94 KB
+[FICHIER] natview_timing_audit.json — 158.44 KB
+[FICHIER] pure_state_geometry.py — 4.8 KB
+[FICHIER] quantum_channels.py — 5.14 KB
+[FICHIER] README.md — 20.9 KB
+[FICHIER] README.phase1-original.md — 3.9 KB
+[DOSSIER] results_holo_v3
+[DOSSIER] results_holo_v4
+[FICHIER] test_results.txt — 4.66 KB
+[DOSSIER] tests
+[FICHIER] topological_invariants.py — 5.33 KB
+[FICHIER] v5_1_audit_results.json — 39.6 KB
+
+3. ARBORESCENCE DES DOSSIERS DU PROJET
+.pytest_cache\
+.pytest_cache\v\
+.pytest_cache\v\cache\
+.venv-1\
+.venv-1\Lib\
+.venv-1\Lib\site-packages\
+.venv-1\Lib\site-packages\pip\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\cachecontrol\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\certifi\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distlib\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distro\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\idna\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\msgpack\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pkg_resources\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\platformdirs\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pygments\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pyproject_hooks\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\requests\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\resolvelib\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\rich\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli_w\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\truststore\
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\urllib3\
+.venv-1\Lib\site-packages\pip\_internal\
+.venv-1\Lib\site-packages\pip\_internal\build_env\
+.venv-1\Lib\site-packages\pip\_internal\cli\
+.venv-1\Lib\site-packages\pip\_internal\commands\
+.venv-1\Lib\site-packages\pip\_internal\distributions\
+.venv-1\Lib\site-packages\pip\_internal\exceptions\
+.venv-1\Lib\site-packages\pip\_internal\index\
+.venv-1\Lib\site-packages\pip\_internal\locations\
+.venv-1\Lib\site-packages\pip\_internal\metadata\
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\
+.venv-1\Lib\site-packages\pip\_internal\models\
+.venv-1\Lib\site-packages\pip\_internal\network\
+.venv-1\Lib\site-packages\pip\_internal\operations\
+.venv-1\Lib\site-packages\pip\_internal\operations\build\
+.venv-1\Lib\site-packages\pip\_internal\operations\install\
+.venv-1\Lib\site-packages\pip\_internal\req\
+.venv-1\Lib\site-packages\pip\_internal\resolution\
+.venv-1\Lib\site-packages\pip\_internal\resolution\legacy\
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\
+.venv-1\Lib\site-packages\pip\_internal\utils\
+.venv-1\Lib\site-packages\pip\_internal\vcs\
+.venv-1\Lib\site-packages\pip\_vendor\
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\
+.venv-1\Lib\site-packages\pip\_vendor\certifi\
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\
+.venv-1\Lib\site-packages\pip\_vendor\distlib\
+.venv-1\Lib\site-packages\pip\_vendor\distro\
+.venv-1\Lib\site-packages\pip\_vendor\idna\
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\
+.venv-1\Lib\site-packages\pip\_vendor\packaging\
+.venv-1\Lib\site-packages\pip\_vendor\packaging\licenses\
+.venv-1\Lib\site-packages\pip\_vendor\pkg_resources\
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\
+.venv-1\Lib\site-packages\pip\_vendor\pygments\
+.venv-1\Lib\site-packages\pip\_vendor\pygments\filters\
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatters\
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\
+.venv-1\Lib\site-packages\pip\_vendor\pygments\styles\
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_in_process\
+.venv-1\Lib\site-packages\pip\_vendor\requests\
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\
+.venv-1\Lib\site-packages\pip\_vendor\rich\
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\
+.venv-1\Lib\site-packages\pip\_vendor\tomli\
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\
+.venv-1\Lib\site-packages\pip\_vendor\truststore\
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\
+.venv-1\Scripts\
+holo_resolution_results\
+natview_pilot\
+natview_pilot_dme\
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\
+natview_pilot\sub-01_ses-01_task-checker\
+results_holo_v3\
+results_holo_v4\
+tests\
+
+4. TOUS LES FICHIERS DU PROJET (HORS ENVIRONNEMENT ET GIT)
+.pytest_cache\.gitignore | 0.04 KB | 2026-12-15 01:00
+.pytest_cache\CACHEDIR.TAG | 0.19 KB | 2026-12-15 01:00
+.pytest_cache\README.md | 0.29 KB | 2026-12-15 01:00
+.pytest_cache\v\cache\nodeids | 11.24 KB | 2026-12-15 01:00
+.venv-1\.gitignore | 0 KB | 2026-12-15 14:57
+.venv-1\CACHEDIR.TAG | 0.04 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\_virtualenv.pth | 0.02 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\_virtualenv.py | 5.12 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\entry_points.txt | 0.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\INSTALLER | 0 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\AUTHORS.txt | 11.95 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\LICENSE.txt | 1.07 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\cachecontrol\LICENSE.txt | 0.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\certifi\LICENSE | 0.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distlib\LICENSE.txt | 14.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distro\LICENSE | 11.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\idna\LICENSE.md | 1.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\msgpack\COPYING | 0.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE | 0.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.APACHE | 9.94 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.BSD | 1.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pkg_resources\LICENSE | 1 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\platformdirs\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pygments\LICENSE | 1.3 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pyproject_hooks\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\requests\LICENSE | 9.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\resolvelib\LICENSE | 0.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\rich\LICENSE | 1.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli_w\LICENSE | 1.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli\LICENSE | 1.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\truststore\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\urllib3\LICENSE.txt | 1.07 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\METADATA | 4.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\RECORD | 46.14 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\REQUESTED | 0 KB | 2026-12-15 14:57
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\WHEEL | 0.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\__init__.py | 0.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\__main__.py | 0.85 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\__pip-runner__.py | 1.42 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\__init__.py | 0.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\__init__.py | 0.77 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\base.py | 3.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\installer.py | 12.74 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\noop.py | 0.98 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\venv.py | 5.57 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\build_env\virtual.py | 4.77 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cache.py | 10.4 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\__init__.py | 0.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\autocompletion.py | 7.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\base_command.py | 9.24 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\cmdoptions.py | 39.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\command_context.py | 0.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\index_command.py | 7.72 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\main_parser.py | 4.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\main.py | 3.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\parser.py | 14.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\progress_bars.py | 4.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\req_command.py | 21.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\spinners.py | 7.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\cli\status_codes.py | 0.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\__init__.py | 4.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\cache.py | 9.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\check.py | 2.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\completion.py | 4.46 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\configuration.py | 10.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\debug.py | 6.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\download.py | 5.27 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\freeze.py | 3.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\hash.py | 1.64 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\help.py | 1.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\index.py | 5.48 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\inspect.py | 3.11 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\install.py | 39.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\list.py | 13.58 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\lock.py | 5.84 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\search.py | 5.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\show.py | 8.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\uninstall.py | 3.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\commands\wheel.py | 6.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\configuration.py | 16.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\distributions\__init__.py | 0.84 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\distributions\base.py | 1.86 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\distributions\installed.py | 0.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\distributions\sdist.py | 7.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\distributions\wheel.py | 1.4 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\__init__.py | 15.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\_base.py | 4.58 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\build.py | 5.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\hashes.py | 7.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\network.py | 6.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\pyproject.py | 1.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\uninstall.py | 1.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\exceptions\wheel.py | 0.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\index\__init__.py | 0.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\index\collector.py | 16.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\index\package_finder.py | 42.2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\index\sources.py | 8.42 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\locations\__init__.py | 13.69 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\locations\_distutils.py | 5.93 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\locations\_sysconfig.py | 8.01 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\locations\base.py | 2.49 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\main.py | 0.33 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\__init__.py | 5.69 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\_json.py | 2.65 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\base.py | 26 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\direct_references.py | 1.65 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\__init__.py | 0.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_compat.py | 2.74 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_dists.py | 8.77 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_envs.py | 5.46 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\metadata\pkg_resources.py | 10.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\__init__.py | 0.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\candidate.py | 0.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\direct_url.py | 0.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\format_control.py | 2.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\index.py | 1.01 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\installation_report.py | 2.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\link.py | 22.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\release_control.py | 3.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\scheme.py | 0.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\search_scope.py | 4.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\selection_prefs.py | 1.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\target_python.py | 4.14 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\models\wheel.py | 2.85 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\__init__.py | 0.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\auth.py | 21.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\cache.py | 4.75 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\download.py | 14.42 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\lazy_wheel.py | 7.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\session.py | 20.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\utils.py | 7.94 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\network\xmlrpc.py | 1.79 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\build_tracker.py | 4.66 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\metadata_editable.py | 1.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\metadata.py | 1.39 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\wheel_editable.py | 1.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\build\wheel.py | 1.11 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\check.py | 5.75 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\freeze.py | 9.62 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\install\__init__.py | 0.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\install\wheel.py | 34.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\operations\prepare.py | 33.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\pyproject.py | 4.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\__init__.py | 3.21 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\constructors.py | 20.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\pep723.py | 1.21 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\req_dependency_group.py | 3.07 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\req_file.py | 20.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\req_install.py | 33.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\req_set.py | 2.76 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\req\req_uninstall.py | 26.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\base.py | 0.56 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\legacy\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\legacy\resolver.py | 23.63 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\base.py | 5.76 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\candidates.py | 20.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\factory.py | 35.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\found_candidates.py | 5.86 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\provider.py | 12.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\reporter.py | 3.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\requirements.py | 8.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\resolver.py | 13.52 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\self_outdated_check.py | 8.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\_jaraco_text.py | 3.27 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\_log.py | 0.99 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\appdirs.py | 1.64 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\compat.py | 2.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\compatibility_tags.py | 6.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\datetime.py | 0.85 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\deprecation.py | 5.39 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\direct_url_helpers.py | 3.28 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\egg_link.py | 2.4 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\entrypoints.py | 3.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\filesystem.py | 6.65 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\filetypes.py | 0.67 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\glibc.py | 3.64 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\hashes.py | 4.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\logging.py | 13.59 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\misc.py | 26.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\packaging.py | 1.93 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\pylock.py | 11.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\retry.py | 1.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\subprocess.py | 8.79 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\temp_dir.py | 9.2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\unpacking.py | 14.46 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\urls.py | 2.1 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\virtualenv.py | 2.22 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\utils\wheel.py | 4.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\__init__.py | 0.58 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\bazaar.py | 3.65 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\git.py | 18.82 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\mercurial.py | 5.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\subversion.py | 11.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\vcs\versioncontrol.py | 22.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_internal\wheel_builder.py | 8.93 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\__init__.py | 4.82 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\bom.cdx.json | 5.2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\__init__.py | 0.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\_cmd.py | 1.7 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\adapter.py | 6.43 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\cache.py | 1.91 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\__init__.py | 0.3 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\file_cache.py | 4.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\redis_cache.py | 1.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\controller.py | 18.65 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\filewrapper.py | 4.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\heuristics.py | 4.77 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\LICENSE.txt | 0.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\serialize.py | 5.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\wrapper.py | 1.38 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\__init__.py | 0.09 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\__main__.py | 0.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\cacert.pem | 230.33 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\core.py | 3.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\LICENSE | 0.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\test_certify.py | 0.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\__init__.py | 0.61 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\compat.py | 40.21 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\LICENSE.txt | 14.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\resources.py | 11.24 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\scripts.py | 18.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\t32.exe | 95.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\t64-arm.exe | 178.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\t64.exe | 105.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\util.py | 68.66 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\w32.exe | 89.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\w64-arm.exe | 164.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distlib\w64.exe | 99.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distro\__init__.py | 0.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distro\__main__.py | 0.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distro\distro.py | 48.27 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distro\LICENSE | 11.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\distro\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\__init__.py | 0.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\__main__.py | 0.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\cli.py | 4.15 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\codec.py | 7.81 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\compat.py | 1.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\core.py | 31.82 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\idnadata.py | 44.69 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\intranges.py | 1.81 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\LICENSE.md | 1.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\package_data.py | 0.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\idna\uts46data.py | 231.62 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\__init__.py | 1.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\COPYING | 0.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\exceptions.py | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\ext.py | 6.28 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\fallback.py | 32.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\__init__.py | 0.48 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_elffile.py | 3.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_manylinux.py | 9.77 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_musllinux.py | 2.71 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_parser.py | 12.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_ranges.py | 30.13 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_structures.py | 1.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_tokenizer.py | 5.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\dependency_groups.py | 10.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\direct_url.py | 11.37 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\errors.py | 2.62 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE | 0.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE.APACHE | 9.94 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE.BSD | 1.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\licenses\__init__.py | 7.67 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\licenses\_spdx.py | 49.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\markers.py | 20.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\metadata.py | 41.07 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\pylock.py | 34.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\ranges.py | 81.14 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\requirements.py | 6.89 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\specifiers.py | 51.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\tags.py | 37.42 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\utils.py | 11.93 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\packaging\version.py | 38.15 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pkg_resources\__init__.py | 121.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pkg_resources\LICENSE | 1 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\__init__.py | 42.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\__main__.py | 2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\_xdg.py | 8.26 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\android.py | 10.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\api.py | 26.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\ios.py | 6.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\macos.py | 7.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\pytest_plugin.py | 0.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\testing.py | 2.58 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\unix.py | 16.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\version.py | 0.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\windows.py | 16.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\__init__.py | 2.92 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\__main__.py | 0.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\console.py | 1.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\filter.py | 1.87 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\filters\__init__.py | 39.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatter.py | 4.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatters\__init__.py | 5.26 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatters\_mapping.py | 4.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexer.py | 34.57 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\__init__.py | 11.83 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\_mapping.py | 76.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\python.py | 53.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\LICENSE | 1.3 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\modeline.py | 0.98 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\plugin.py | 1.89 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\regexopt.py | 3.24 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\scanner.py | 3.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\sphinxext.py | 7.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\style.py | 6.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\styles\__init__.py | 2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\styles\_mapping.py | 3.3 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\token.py | 6.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\unistring.py | 61.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pygments\util.py | 10.52 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\__init__.py | 0.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_impl.py | 15.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_in_process\__init__.py | 0.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_in_process\_in_process.py | 12.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\README.rst | 9.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\__init__.py | 5.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\__version__.py | 0.42 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\_internal_utils.py | 1.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\_types.py | 5.7 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\adapters.py | 27.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\api.py | 6.98 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\auth.py | 11.95 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\certs.py | 0.43 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\compat.py | 1.99 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\cookies.py | 21.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\exceptions.py | 4.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\help.py | 4.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\hooks.py | 1.11 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\LICENSE | 9.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\models.py | 40.87 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\packages.py | 1.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\sessions.py | 33.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\status_codes.py | 4.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\structures.py | 4.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\requests\utils.py | 35.48 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\__init__.py | 0.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\LICENSE | 0.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\providers.py | 8.71 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\reporters.py | 1.99 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\__init__.py | 0.62 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\abstract.py | 1.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\criterion.py | 1.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\exceptions.py | 1.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\resolution.py | 23.64 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\structs.py | 6.27 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\__init__.py | 6.01 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\__main__.py | 7.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_emoji_codes.py | 136.95 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_emoji_replace.py | 1.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_export_format.py | 2.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_extension.py | 0.26 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_fileno.py | 0.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_inspect.py | 9.66 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_log_render.py | 3.15 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_loop.py | 1.21 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_null_file.py | 1.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_palettes.py | 6.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_pick.py | 0.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_ratio.py | 5.2 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_spinners.py | 19.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_stack.py | 0.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_timer.py | 0.41 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\__init__.py | 2.58 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\_versions.py | 0.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode10-0-0.py | 14.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode11-0-0.py | 14.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode12-0-0.py | 14.87 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode12-1-0.py | 14.84 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode13-0-0.py | 15.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode14-0-0.py | 15.52 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode15-0-0.py | 15.79 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode15-1-0.py | 15.76 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode16-0-0.py | 16.11 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode17-0-0.py | 16.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode4-1-0.py | 9.28 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-0-0.py | 9.4 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-1-0.py | 9.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-2-0.py | 10.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-0-0.py | 10.37 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-1-0.py | 10.66 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-2-0.py | 10.66 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-3-0.py | 10.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode7-0-0.py | 11.37 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode8-0-0.py | 11.6 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode9-0-0.py | 13.83 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_win32_console.py | 22.22 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_windows_renderer.py | 2.72 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_windows.py | 1.88 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\_wrap.py | 3.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\abc.py | 0.87 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\align.py | 10.54 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\ansi.py | 6.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\bar.py | 3.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\box.py | 10.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\cells.py | 12.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\color_triplet.py | 1.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\color.py | 17.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\columns.py | 6.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\console.py | 99.04 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\constrain.py | 1.26 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\containers.py | 5.37 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\control.py | 6.33 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\default_styles.py | 8.24 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\diagnose.py | 1 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\emoji.py | 2.36 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\errors.py | 0.63 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\file_proxy.py | 1.71 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\filesize.py | 2.43 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\highlighter.py | 9.5 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\json.py | 4.91 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\jupyter.py | 3.18 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\layout.py | 13.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\LICENSE | 1.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\live_render.py | 3.71 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\live.py | 14.96 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\logging.py | 12.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\markup.py | 8.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\measure.py | 5.18 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\padding.py | 4.79 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\pager.py | 0.81 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\palette.py | 3.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\panel.py | 10.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\pretty.py | 35.53 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\progress_bar.py | 7.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\progress.py | 58.98 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\prompt.py | 12.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\protocol.py | 1.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\region.py | 0.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\repr.py | 4.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\rule.py | 4.49 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\scope.py | 3.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\screen.py | 1.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\segment.py | 25.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\spinner.py | 4.12 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\status.py | 4.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\style.py | 26.43 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\styled.py | 1.23 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\syntax.py | 35.56 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\table.py | 39.12 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\terminal_theme.py | 3.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\text.py | 46.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\theme.py | 3.69 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\themes.py | 0.1 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\traceback.py | 36.73 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\rich\tree.py | 9.23 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\__init__.py | 0.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\_writer.py | 6.8 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\LICENSE | 1.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\py.typed | 0.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\__init__.py | 0.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_parser.py | 25.9 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_re.py | 3.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_types.py | 0.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\LICENSE | 1.05 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\tomli\py.typed | 0.03 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\__init__.py | 1.28 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_api.py | 12.91 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_macos.py | 20.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_openssl.py | 2.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_ssl_constants.py | 1.08 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_windows.py | 17.61 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\LICENSE | 1.06 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\truststore\py.typed | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\__init__.py | 6.82 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_base_connection.py | 5.45 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_collections.py | 17.25 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_request_methods.py | 9.7 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_version.py | 0.51 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\connection.py | 46.78 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\connectionpool.py | 44.19 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\__init__.py | 0 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\__init__.py | 0.85 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\connection.py | 8.75 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\emscripten_fetch_worker.js | 3.59 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\fetch.py | 22.97 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\request.py | 0.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\response.py | 9.49 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\pyopenssl.py | 21.02 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\socks.py | 7.39 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\exceptions.py | 9.71 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\fields.py | 10.55 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\filepost.py | 2.33 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\__init__.py | 1.7 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\connection.py | 12.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\probe.py | 2.94 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\LICENSE.txt | 1.07 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\poolmanager.py | 24.47 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\py.typed | 0.09 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\response.py | 53.16 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\__init__.py | 0.98 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\connection.py | 4.34 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\proxy.py | 1.12 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\request.py | 9.72 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\response.py | 3.29 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\retry.py | 19.68 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssl_.py | 17.44 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssl_match_hostname.py | 5.35 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssltransport.py | 8.64 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\timeout.py | 10.12 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\url.py | 19.17 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\util.py | 1.12 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\wait.py | 4.32 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\_vendor\vendor.txt | 0.31 KB | 2026-12-14 18:24
+.venv-1\Lib\site-packages\pip\py.typed | 0.28 KB | 2026-12-14 18:24
+.venv-1\pyvenv.cfg | 0.17 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate | 4 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate_this.py | 2.32 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate.bat | 2.62 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate.csh | 2.57 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate.fish | 4.24 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate.nu | 3.86 KB | 2026-12-15 14:57
+.venv-1\Scripts\activate.ps1 | 2.7 KB | 2026-12-15 14:57
+.venv-1\Scripts\deactivate.bat | 1.69 KB | 2026-12-15 14:57
+.venv-1\Scripts\pip.exe | 45 KB | 2026-12-15 14:57
+.venv-1\Scripts\pip3.14.exe | 45 KB | 2026-12-15 14:57
+.venv-1\Scripts\pip3.exe | 45 KB | 2026-12-15 14:57
+.venv-1\Scripts\pydoc.bat | 1.19 KB | 2026-12-15 14:57
+.venv-1\Scripts\python.exe | 249.22 KB | 2026-10-25 19:53
+.venv-1\Scripts\pythonw.exe | 245.72 KB | 2026-10-25 19:53
+arborescence_complete.txt | 288.49 KB | 2026-12-15 20:19
+audit_natview_timing.py | 21.37 KB | 2026-12-15 00:07
+bures_geometry.py | 8.17 KB | 2026-12-14 17:35
+bures_geometry.py.pre_ndarray.bak | 7.72 KB | 2026-12-14 11:22
+channel_interface.py | 5.18 KB | 2026-12-14 11:15
+chrono_llm_engine.py | 22.41 KB | 2026-12-14 15:42
+coherence_distillation.py | 5.09 KB | 2026-12-14 11:24
+coherence_measures.py | 4.6 KB | 2026-12-14 11:08
+h1_invariance_relationnelle.py | 21.12 KB | 2026-12-14 18:43
+holo_resolution_audit.zip | 42.92 KB | 2026-12-14 16:56
+holo_resolution_results\audit_results.json | 1230.52 KB | 2026-12-15 20:00
+holo_resolution_results\haar_null_distributions.png | 87.88 KB | 2026-12-15 20:00
+holo_resolution_results\perturbation_additive.png | 155.41 KB | 2026-12-15 20:00
+holo_resolution_results\rotation_relative.png | 129.82 KB | 2026-12-15 20:00
+holo_resolution_results\spectral_identity_and_errors.png | 67.96 KB | 2026-12-15 20:00
+holo_resolution_v3.py | 22.05 KB | 2026-12-15 16:37
+holo_resolution_v4.py | 46.08 KB | 2026-12-15 15:59
+holo_resolution_v5_1.py | 39.6 KB | 2026-12-15 17:07
+holo_resolution_v5.py | 28.53 KB | 2026-12-15 16:05
+holo_resolution_v6.py | 29.3 KB | 2026-12-15 16:08
+holo_resolution_v7.py | 47.01 KB | 2026-12-15 20:14
+inspect_natview_pilot.py | 7.11 KB | 2026-12-14 20:23
+inspect_natview.py | 28.89 KB | 2026-12-15 00:04
+inventaire_holo_resolution.txt | 2.14 KB | 2026-12-15 00:43
+morpho_jnd_volume_coupling.py | 26.2 KB | 2026-12-14 17:28
+morpho_jnd_volume_coupling.py.pre_hermite.bak | 23.08 KB | 2026-12-14 15:46
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_bold.json | 1.86 KB | 2026-12-14 20:29
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_bold.nii.gz | 57533.07 KB | 2026-12-14 20:29
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_eeg.json | 0.55 KB | 2026-12-14 20:29
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_eeg.set | 812909.39 KB | 2026-12-14 20:29
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_eeg.vmrk | 40.54 KB | 2026-12-14 20:29
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_events.tsv | 31.82 KB | 2026-12-14 20:29
+natview_pilot_inspection.json | 6.94 KB | 2026-12-15 00:04
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_bold.json | 1.86 KB | 2026-12-14 20:03
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_bold.nii.gz | 19523.64 KB | 2026-12-14 20:03
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_eeg.json | 0.55 KB | 2026-12-14 20:03
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_eeg.set | 311544.71 KB | 2026-12-14 20:03
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_events.tsv | 14.61 KB | 2026-12-14 20:03
+natview_timing_audit.json | 158.44 KB | 2026-12-15 00:08
+pure_state_geometry.py | 4.8 KB | 2026-12-14 11:27
+quantum_channels.py | 5.14 KB | 2026-12-14 10:53
+README.md | 20.9 KB | 2026-12-14 17:58
+README.phase1-original.md | 3.9 KB | 2026-12-14 10:52
+results_holo_v3\v3_audit_results.json | 108.15 KB | 2026-12-15 16:25
+results_holo_v3\v3_commutator_norm.png | 115.69 KB | 2026-12-15 16:25
+results_holo_v3\v3_normalized_index.png | 106.6 KB | 2026-12-15 16:25
+results_holo_v4\v4_audit_results.json | 347.5 KB | 2026-12-15 15:59
+results_holo_v4\v4_context_spectral_deviation.png | 64.42 KB | 2026-12-15 15:59
+results_holo_v4\v4_context_tension.png | 167.23 KB | 2026-12-15 15:59
+results_holo_v4\v4_invariant_spectrum.png | 61.35 KB | 2026-12-15 15:59
+results_holo_v4\v4_persistence.png | 164.77 KB | 2026-12-15 15:59
+test_results.txt | 4.66 KB | 2026-12-14 11:19
+tests\test_bures_geometry.py | 6.53 KB | 2026-12-14 17:35
+tests\test_bures_geometry.py.pre_ndarray.bak | 5.55 KB | 2026-12-14 11:12
+tests\test_channel_interface.py | 4.6 KB | 2026-12-14 11:16
+tests\test_chrono_llm_engine.py | 10.9 KB | 2026-12-14 17:20
+tests\test_chrono_llm_engine.py.bak | 9.24 KB | 2026-12-14 15:28
+tests\test_coherence_distillation.py | 4.59 KB | 2026-12-14 11:25
+tests\test_coherence_measures.py | 4.94 KB | 2026-12-14 11:09
+tests\test_morpho_jnd_volume_coupling.py | 12.31 KB | 2026-12-14 17:28
+tests\test_morpho_jnd_volume_coupling.py.pre_hermite.bak | 9.07 KB | 2026-12-14 15:47
+tests\test_pure_state_geometry.py | 4.91 KB | 2026-12-14 12:13
+tests\test_quantum_channels.py | 3.9 KB | 2026-12-14 11:06
+tests\test_topological_invariants.py | 5.12 KB | 2026-12-14 14:59
+topological_invariants.py | 5.33 KB | 2026-12-14 12:15
+v5_1_audit_results.json | 39.6 KB | 2026-12-15 17:16
+
+5. SCRIPTS PYTHON
+.venv-1\Lib\site-packages\_virtualenv.py
+.venv-1\Lib\site-packages\pip\__init__.py
+.venv-1\Lib\site-packages\pip\__main__.py
+.venv-1\Lib\site-packages\pip\__pip-runner__.py
+.venv-1\Lib\site-packages\pip\_internal\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\base.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\installer.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\noop.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\venv.py
+.venv-1\Lib\site-packages\pip\_internal\build_env\virtual.py
+.venv-1\Lib\site-packages\pip\_internal\cache.py
+.venv-1\Lib\site-packages\pip\_internal\cli\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\cli\autocompletion.py
+.venv-1\Lib\site-packages\pip\_internal\cli\base_command.py
+.venv-1\Lib\site-packages\pip\_internal\cli\cmdoptions.py
+.venv-1\Lib\site-packages\pip\_internal\cli\command_context.py
+.venv-1\Lib\site-packages\pip\_internal\cli\index_command.py
+.venv-1\Lib\site-packages\pip\_internal\cli\main_parser.py
+.venv-1\Lib\site-packages\pip\_internal\cli\main.py
+.venv-1\Lib\site-packages\pip\_internal\cli\parser.py
+.venv-1\Lib\site-packages\pip\_internal\cli\progress_bars.py
+.venv-1\Lib\site-packages\pip\_internal\cli\req_command.py
+.venv-1\Lib\site-packages\pip\_internal\cli\spinners.py
+.venv-1\Lib\site-packages\pip\_internal\cli\status_codes.py
+.venv-1\Lib\site-packages\pip\_internal\commands\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\commands\cache.py
+.venv-1\Lib\site-packages\pip\_internal\commands\check.py
+.venv-1\Lib\site-packages\pip\_internal\commands\completion.py
+.venv-1\Lib\site-packages\pip\_internal\commands\configuration.py
+.venv-1\Lib\site-packages\pip\_internal\commands\debug.py
+.venv-1\Lib\site-packages\pip\_internal\commands\download.py
+.venv-1\Lib\site-packages\pip\_internal\commands\freeze.py
+.venv-1\Lib\site-packages\pip\_internal\commands\hash.py
+.venv-1\Lib\site-packages\pip\_internal\commands\help.py
+.venv-1\Lib\site-packages\pip\_internal\commands\index.py
+.venv-1\Lib\site-packages\pip\_internal\commands\inspect.py
+.venv-1\Lib\site-packages\pip\_internal\commands\install.py
+.venv-1\Lib\site-packages\pip\_internal\commands\list.py
+.venv-1\Lib\site-packages\pip\_internal\commands\lock.py
+.venv-1\Lib\site-packages\pip\_internal\commands\search.py
+.venv-1\Lib\site-packages\pip\_internal\commands\show.py
+.venv-1\Lib\site-packages\pip\_internal\commands\uninstall.py
+.venv-1\Lib\site-packages\pip\_internal\commands\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\configuration.py
+.venv-1\Lib\site-packages\pip\_internal\distributions\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\distributions\base.py
+.venv-1\Lib\site-packages\pip\_internal\distributions\installed.py
+.venv-1\Lib\site-packages\pip\_internal\distributions\sdist.py
+.venv-1\Lib\site-packages\pip\_internal\distributions\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\_base.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\build.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\hashes.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\network.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\pyproject.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\uninstall.py
+.venv-1\Lib\site-packages\pip\_internal\exceptions\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\index\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\index\collector.py
+.venv-1\Lib\site-packages\pip\_internal\index\package_finder.py
+.venv-1\Lib\site-packages\pip\_internal\index\sources.py
+.venv-1\Lib\site-packages\pip\_internal\locations\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\locations\_distutils.py
+.venv-1\Lib\site-packages\pip\_internal\locations\_sysconfig.py
+.venv-1\Lib\site-packages\pip\_internal\locations\base.py
+.venv-1\Lib\site-packages\pip\_internal\main.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\_json.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\base.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\direct_references.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_compat.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_dists.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\importlib\_envs.py
+.venv-1\Lib\site-packages\pip\_internal\metadata\pkg_resources.py
+.venv-1\Lib\site-packages\pip\_internal\models\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\models\candidate.py
+.venv-1\Lib\site-packages\pip\_internal\models\direct_url.py
+.venv-1\Lib\site-packages\pip\_internal\models\format_control.py
+.venv-1\Lib\site-packages\pip\_internal\models\index.py
+.venv-1\Lib\site-packages\pip\_internal\models\installation_report.py
+.venv-1\Lib\site-packages\pip\_internal\models\link.py
+.venv-1\Lib\site-packages\pip\_internal\models\release_control.py
+.venv-1\Lib\site-packages\pip\_internal\models\scheme.py
+.venv-1\Lib\site-packages\pip\_internal\models\search_scope.py
+.venv-1\Lib\site-packages\pip\_internal\models\selection_prefs.py
+.venv-1\Lib\site-packages\pip\_internal\models\target_python.py
+.venv-1\Lib\site-packages\pip\_internal\models\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\network\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\network\auth.py
+.venv-1\Lib\site-packages\pip\_internal\network\cache.py
+.venv-1\Lib\site-packages\pip\_internal\network\download.py
+.venv-1\Lib\site-packages\pip\_internal\network\lazy_wheel.py
+.venv-1\Lib\site-packages\pip\_internal\network\session.py
+.venv-1\Lib\site-packages\pip\_internal\network\utils.py
+.venv-1\Lib\site-packages\pip\_internal\network\xmlrpc.py
+.venv-1\Lib\site-packages\pip\_internal\operations\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\build_tracker.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\metadata_editable.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\metadata.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\wheel_editable.py
+.venv-1\Lib\site-packages\pip\_internal\operations\build\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\operations\check.py
+.venv-1\Lib\site-packages\pip\_internal\operations\freeze.py
+.venv-1\Lib\site-packages\pip\_internal\operations\install\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\operations\install\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\operations\prepare.py
+.venv-1\Lib\site-packages\pip\_internal\pyproject.py
+.venv-1\Lib\site-packages\pip\_internal\req\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\req\constructors.py
+.venv-1\Lib\site-packages\pip\_internal\req\pep723.py
+.venv-1\Lib\site-packages\pip\_internal\req\req_dependency_group.py
+.venv-1\Lib\site-packages\pip\_internal\req\req_file.py
+.venv-1\Lib\site-packages\pip\_internal\req\req_install.py
+.venv-1\Lib\site-packages\pip\_internal\req\req_set.py
+.venv-1\Lib\site-packages\pip\_internal\req\req_uninstall.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\base.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\legacy\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\legacy\resolver.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\base.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\candidates.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\factory.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\found_candidates.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\provider.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\reporter.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\requirements.py
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\resolver.py
+.venv-1\Lib\site-packages\pip\_internal\self_outdated_check.py
+.venv-1\Lib\site-packages\pip\_internal\utils\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\utils\_jaraco_text.py
+.venv-1\Lib\site-packages\pip\_internal\utils\_log.py
+.venv-1\Lib\site-packages\pip\_internal\utils\appdirs.py
+.venv-1\Lib\site-packages\pip\_internal\utils\compat.py
+.venv-1\Lib\site-packages\pip\_internal\utils\compatibility_tags.py
+.venv-1\Lib\site-packages\pip\_internal\utils\datetime.py
+.venv-1\Lib\site-packages\pip\_internal\utils\deprecation.py
+.venv-1\Lib\site-packages\pip\_internal\utils\direct_url_helpers.py
+.venv-1\Lib\site-packages\pip\_internal\utils\egg_link.py
+.venv-1\Lib\site-packages\pip\_internal\utils\entrypoints.py
+.venv-1\Lib\site-packages\pip\_internal\utils\filesystem.py
+.venv-1\Lib\site-packages\pip\_internal\utils\filetypes.py
+.venv-1\Lib\site-packages\pip\_internal\utils\glibc.py
+.venv-1\Lib\site-packages\pip\_internal\utils\hashes.py
+.venv-1\Lib\site-packages\pip\_internal\utils\logging.py
+.venv-1\Lib\site-packages\pip\_internal\utils\misc.py
+.venv-1\Lib\site-packages\pip\_internal\utils\packaging.py
+.venv-1\Lib\site-packages\pip\_internal\utils\pylock.py
+.venv-1\Lib\site-packages\pip\_internal\utils\retry.py
+.venv-1\Lib\site-packages\pip\_internal\utils\subprocess.py
+.venv-1\Lib\site-packages\pip\_internal\utils\temp_dir.py
+.venv-1\Lib\site-packages\pip\_internal\utils\unpacking.py
+.venv-1\Lib\site-packages\pip\_internal\utils\urls.py
+.venv-1\Lib\site-packages\pip\_internal\utils\virtualenv.py
+.venv-1\Lib\site-packages\pip\_internal\utils\wheel.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\__init__.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\bazaar.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\git.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\mercurial.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\subversion.py
+.venv-1\Lib\site-packages\pip\_internal\vcs\versioncontrol.py
+.venv-1\Lib\site-packages\pip\_internal\wheel_builder.py
+.venv-1\Lib\site-packages\pip\_vendor\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\_cmd.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\adapter.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\cache.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\file_cache.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\caches\redis_cache.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\controller.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\filewrapper.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\heuristics.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\serialize.py
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\wrapper.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\core.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\test_certify.py
+.venv-1\Lib\site-packages\pip\_vendor\distlib\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\distlib\compat.py
+.venv-1\Lib\site-packages\pip\_vendor\distlib\resources.py
+.venv-1\Lib\site-packages\pip\_vendor\distlib\scripts.py
+.venv-1\Lib\site-packages\pip\_vendor\distlib\util.py
+.venv-1\Lib\site-packages\pip\_vendor\distro\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\distro\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\distro\distro.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\cli.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\codec.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\compat.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\core.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\idnadata.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\intranges.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\package_data.py
+.venv-1\Lib\site-packages\pip\_vendor\idna\uts46data.py
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\exceptions.py
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\ext.py
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\fallback.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_elffile.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_manylinux.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_musllinux.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_parser.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_ranges.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_structures.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\_tokenizer.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\dependency_groups.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\direct_url.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\errors.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\licenses\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\licenses\_spdx.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\markers.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\metadata.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\pylock.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\ranges.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\requirements.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\specifiers.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\tags.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\utils.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\version.py
+.venv-1\Lib\site-packages\pip\_vendor\pkg_resources\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\_xdg.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\android.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\api.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\ios.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\macos.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\pytest_plugin.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\testing.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\unix.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\version.py
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\windows.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\console.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\filter.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\filters\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatter.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatters\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\formatters\_mapping.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexer.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\_mapping.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\lexers\python.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\modeline.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\plugin.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\regexopt.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\scanner.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\sphinxext.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\style.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\styles\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\styles\_mapping.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\token.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\unistring.py
+.venv-1\Lib\site-packages\pip\_vendor\pygments\util.py
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_impl.py
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_in_process\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\_in_process\_in_process.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\__version__.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\_internal_utils.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\_types.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\adapters.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\api.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\auth.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\certs.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\compat.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\cookies.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\exceptions.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\help.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\hooks.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\models.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\packages.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\sessions.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\status_codes.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\structures.py
+.venv-1\Lib\site-packages\pip\_vendor\requests\utils.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\providers.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\reporters.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\abstract.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\criterion.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\exceptions.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\resolvers\resolution.py
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\structs.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\__main__.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_emoji_codes.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_emoji_replace.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_export_format.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_extension.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_fileno.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_inspect.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_log_render.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_loop.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_null_file.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_palettes.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_pick.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_ratio.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_spinners.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_stack.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_timer.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\_versions.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode10-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode11-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode12-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode12-1-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode13-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode14-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode15-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode15-1-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode16-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode17-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode4-1-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-1-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode5-2-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-1-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-2-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode6-3-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode7-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode8-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_unicode_data\unicode9-0-0.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_win32_console.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_windows_renderer.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_windows.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\_wrap.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\abc.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\align.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\ansi.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\bar.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\box.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\cells.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\color_triplet.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\color.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\columns.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\console.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\constrain.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\containers.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\control.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\default_styles.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\diagnose.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\emoji.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\errors.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\file_proxy.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\filesize.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\highlighter.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\json.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\jupyter.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\layout.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\live_render.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\live.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\logging.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\markup.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\measure.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\padding.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\pager.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\palette.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\panel.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\pretty.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\progress_bar.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\progress.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\prompt.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\protocol.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\region.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\repr.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\rule.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\scope.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\screen.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\segment.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\spinner.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\status.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\style.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\styled.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\syntax.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\table.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\terminal_theme.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\text.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\theme.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\themes.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\traceback.py
+.venv-1\Lib\site-packages\pip\_vendor\rich\tree.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\_writer.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_parser.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_re.py
+.venv-1\Lib\site-packages\pip\_vendor\tomli\_types.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_api.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_macos.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_openssl.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_ssl_constants.py
+.venv-1\Lib\site-packages\pip\_vendor\truststore\_windows.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_base_connection.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_collections.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_request_methods.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\_version.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\connection.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\connectionpool.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\connection.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\fetch.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\request.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\emscripten\response.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\pyopenssl.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\contrib\socks.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\exceptions.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\fields.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\filepost.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\connection.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\http2\probe.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\poolmanager.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\response.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\connection.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\proxy.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\request.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\response.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\retry.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssl_.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssl_match_hostname.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\ssltransport.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\timeout.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\url.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\util.py
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\util\wait.py
+.venv-1\Scripts\activate_this.py
+audit_natview_timing.py
+bures_geometry.py
+channel_interface.py
+chrono_llm_engine.py
+coherence_distillation.py
+coherence_measures.py
+h1_invariance_relationnelle.py
+holo_resolution_v3.py
+holo_resolution_v4.py
+holo_resolution_v5_1.py
+holo_resolution_v5.py
+holo_resolution_v6.py
+holo_resolution_v7.py
+inspect_natview_pilot.py
+inspect_natview.py
+morpho_jnd_volume_coupling.py
+pure_state_geometry.py
+quantum_channels.py
+tests\test_bures_geometry.py
+tests\test_channel_interface.py
+tests\test_chrono_llm_engine.py
+tests\test_coherence_distillation.py
+tests\test_coherence_measures.py
+tests\test_morpho_jnd_volume_coupling.py
+tests\test_pure_state_geometry.py
+tests\test_quantum_channels.py
+tests\test_topological_invariants.py
+topological_invariants.py
+
+6. TESTS
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\__init__.py
+.venv-1\Lib\site-packages\pip\_vendor\certifi\tests\test_certify.py
+tests\test_bures_geometry.py
+tests\test_bures_geometry.py.pre_ndarray.bak
+tests\test_channel_interface.py
+tests\test_chrono_llm_engine.py
+tests\test_chrono_llm_engine.py.bak
+tests\test_coherence_distillation.py
+tests\test_coherence_measures.py
+tests\test_morpho_jnd_volume_coupling.py
+tests\test_morpho_jnd_volume_coupling.py.pre_hermite.bak
+tests\test_pure_state_geometry.py
+tests\test_quantum_channels.py
+tests\test_topological_invariants.py
+
+7. LICENCES ET NOTICES
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\AUTHORS.txt
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\LICENSE.txt
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\cachecontrol\LICENSE.txt
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\certifi\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distlib\LICENSE.txt
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distro\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\idna\LICENSE.md
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\msgpack\COPYING
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.APACHE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.BSD
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pkg_resources\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\platformdirs\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pygments\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pyproject_hooks\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\requests\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\resolvelib\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\rich\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli_w\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\truststore\LICENSE
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\urllib3\LICENSE.txt
+.venv-1\Lib\site-packages\pip\_vendor\cachecontrol\LICENSE.txt
+.venv-1\Lib\site-packages\pip\_vendor\certifi\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\distlib\LICENSE.txt
+.venv-1\Lib\site-packages\pip\_vendor\distro\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\idna\LICENSE.md
+.venv-1\Lib\site-packages\pip\_vendor\msgpack\COPYING
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE.APACHE
+.venv-1\Lib\site-packages\pip\_vendor\packaging\LICENSE.BSD
+.venv-1\Lib\site-packages\pip\_vendor\pkg_resources\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\platformdirs\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\pygments\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\pyproject_hooks\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\requests\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\resolvelib\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\rich\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\tomli_w\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\tomli\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\truststore\LICENSE
+.venv-1\Lib\site-packages\pip\_vendor\urllib3\LICENSE.txt
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\LICENSE
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\licenses\LICENSE.external
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\LICENSE
+.venv\Lib\site-packages\matplotlib\mpl-data\fonts\ttf\LICENSE_DEJAVU
+.venv\Lib\site-packages\matplotlib\mpl-data\fonts\ttf\LICENSE_STIX
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\LICENSE.txt
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\_core\include\numpy\libdivide\LICENSE.txt
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\_core\src\common\pythoncapi-compat\COPYING
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\_core\src\highway\LICENSE
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\_core\src\npysort\x86-simd-sort\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\_core\src\umath\svml\LICENSE
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\fft\pocketfft\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\linalg\lapack_lite\LICENSE.txt
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\ma\LICENSE
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\distributions\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\mt19937\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\pcg64\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\philox\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\sfc64\LICENSE.md
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\licenses\numpy\random\src\splitmix64\LICENSE.md
+.venv\Lib\site-packages\numpy\_core\include\numpy\random\LICENSE.txt
+.venv\Lib\site-packages\numpy\ma\LICENSE
+.venv\Lib\site-packages\numpy\random\LICENSE.md
+.venv\Lib\site-packages\packaging-26.4.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\packaging-26.4.dist-info\licenses\LICENSE.APACHE
+.venv\Lib\site-packages\packaging-26.4.dist-info\licenses\LICENSE.BSD
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\AUTHORS.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\LICENSE.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\cachecontrol\LICENSE.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\certifi\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distlib\LICENSE.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\distro\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\idna\LICENSE.md
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\msgpack\COPYING
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.APACHE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.BSD
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pkg_resources\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\platformdirs\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pygments\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\pyproject_hooks\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\requests\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\resolvelib\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\rich\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli_w\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\tomli\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\truststore\LICENSE
+.venv\Lib\site-packages\pip-26.3.1.dist-info\licenses\src\pip\_vendor\urllib3\LICENSE.txt
+.venv\Lib\site-packages\pip\_vendor\cachecontrol\LICENSE.txt
+.venv\Lib\site-packages\pip\_vendor\certifi\LICENSE
+.venv\Lib\site-packages\pip\_vendor\distlib\LICENSE.txt
+.venv\Lib\site-packages\pip\_vendor\distro\LICENSE
+.venv\Lib\site-packages\pip\_vendor\idna\LICENSE.md
+.venv\Lib\site-packages\pip\_vendor\msgpack\COPYING
+.venv\Lib\site-packages\pip\_vendor\packaging\LICENSE
+.venv\Lib\site-packages\pip\_vendor\packaging\LICENSE.APACHE
+.venv\Lib\site-packages\pip\_vendor\packaging\LICENSE.BSD
+.venv\Lib\site-packages\pip\_vendor\pkg_resources\LICENSE
+.venv\Lib\site-packages\pip\_vendor\platformdirs\LICENSE
+.venv\Lib\site-packages\pip\_vendor\pygments\LICENSE
+.venv\Lib\site-packages\pip\_vendor\pyproject_hooks\LICENSE
+.venv\Lib\site-packages\pip\_vendor\requests\LICENSE
+.venv\Lib\site-packages\pip\_vendor\resolvelib\LICENSE
+.venv\Lib\site-packages\pip\_vendor\rich\LICENSE
+.venv\Lib\site-packages\pip\_vendor\tomli_w\LICENSE
+.venv\Lib\site-packages\pip\_vendor\tomli\LICENSE
+.venv\Lib\site-packages\pip\_vendor\truststore\LICENSE
+.venv\Lib\site-packages\pip\_vendor\urllib3\LICENSE.txt
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\licenses\AUTHORS.md
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\licenses\LICENSE
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\licenses\licenses\LICENSE_APACHE
+
+8. CONFIGURATION ET METADONNEES
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\entry_points.txt
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\METADATA
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\RECORD
+.venv-1\Lib\site-packages\pip-26.3.1.dist-info\WHEEL
+.venv-1\Lib\site-packages\pip\_internal\resolution\resolvelib\requirements.py
+.venv-1\Lib\site-packages\pip\_vendor\packaging\requirements.py
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\METADATA
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\RECORD
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\WHEEL
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\METADATA
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\RECORD
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\top_level.txt
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\WHEEL
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\entry_points.txt
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\METADATA
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\RECORD
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\top_level.txt
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\WHEEL
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\METADATA
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\RECORD
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\top_level.txt
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\WHEEL
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\METADATA
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\RECORD
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\WHEEL
+.venv\Lib\site-packages\matplotlib\rcsetup.py
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\DELVEWHEEL
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\entry_points.txt
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\METADATA
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\RECORD
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\WHEEL
+.venv\Lib\site-packages\numpy\_core\tests\examples\cython\setup.py
+.venv\Lib\site-packages\numpy\_core\tests\examples\limited_api\setup.py
+.venv\Lib\site-packages\numpy\f2py\setup.cfg
+.venv\Lib\site-packages\numpy\typing\tests\data\mypy.ini
+.venv\Lib\site-packages\packaging-26.4.dist-info\METADATA
+.venv\Lib\site-packages\packaging-26.4.dist-info\RECORD
+.venv\Lib\site-packages\packaging-26.4.dist-info\WHEEL
+.venv\Lib\site-packages\packaging\__pycache__\requirements.cpython-314.pyc
+.venv\Lib\site-packages\packaging\requirements.py
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\METADATA
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\RECORD
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\top_level.txt
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\WHEEL
+.venv\Lib\site-packages\pip-26.3.1.dist-info\entry_points.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\METADATA
+.venv\Lib\site-packages\pip-26.3.1.dist-info\RECORD
+.venv\Lib\site-packages\pip-26.3.1.dist-info\WHEEL
+.venv\Lib\site-packages\pip\_internal\resolution\resolvelib\__pycache__\requirements.cpython-314.pyc
+.venv\Lib\site-packages\pip\_internal\resolution\resolvelib\requirements.py
+.venv\Lib\site-packages\pip\_vendor\packaging\__pycache__\requirements.cpython-314.pyc
+.venv\Lib\site-packages\pip\_vendor\packaging\requirements.py
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\METADATA
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\RECORD
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\WHEEL
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\METADATA
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\RECORD
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\WHEEL
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\METADATA
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\RECORD
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\top_level.txt
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\WHEEL
+
+9. ARCHIVES ET DISTRIBUTIONS
+.venv\Lib\site-packages\matplotlib\mpl-data\sample_data\s1045.ima.gz | 32.45 KB
+.venv\Lib\site-packages\numpy\random\tests\data\generator_pcg64_np121.pkl.gz | 0.2 KB
+.venv\Lib\site-packages\numpy\random\tests\data\generator_pcg64_np126.pkl.gz | 0.2 KB
+.venv\Lib\site-packages\numpy\random\tests\data\sfc64_np126.pkl.gz | 0.28 KB
+holo_resolution_audit.zip | 42.92 KB
+natview_pilot_dme\sub-01_ses-01_task-dme_run-01\sub-01_ses-01_task-dme_run-01_bold.nii.gz | 57533.07 KB
+natview_pilot\sub-01_ses-01_task-checker\sub-01_ses-01_task-checker_bold.nii.gz | 19523.64 KB
+
+10. METADONNEES DES PAQUETS INSTALLES DANS .venv
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\INSTALLER
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\METADATA
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\RECORD
+.venv\Lib\site-packages\contourpy-1.4.0.dist-info\WHEEL
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\INSTALLER
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\METADATA
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\RECORD
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\top_level.txt
+.venv\Lib\site-packages\cycler-0.12.1.dist-info\WHEEL
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\entry_points.txt
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\INSTALLER
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\METADATA
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\RECORD
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\top_level.txt
+.venv\Lib\site-packages\fonttools-4.69.1.dist-info\WHEEL
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\INSTALLER
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\METADATA
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\RECORD
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\top_level.txt
+.venv\Lib\site-packages\kiwisolver-1.5.1.dist-info\WHEEL
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\INSTALLER
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\METADATA
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\RECORD
+.venv\Lib\site-packages\matplotlib-3.11.2.dist-info\WHEEL
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\entry_points.txt
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\INSTALLER
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\METADATA
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\RECORD
+.venv\Lib\site-packages\numpy-2.5.5.dist-info\WHEEL
+.venv\Lib\site-packages\packaging-26.4.dist-info\INSTALLER
+.venv\Lib\site-packages\packaging-26.4.dist-info\METADATA
+.venv\Lib\site-packages\packaging-26.4.dist-info\RECORD
+.venv\Lib\site-packages\packaging-26.4.dist-info\WHEEL
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\INSTALLER
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\METADATA
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\RECORD
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\top_level.txt
+.venv\Lib\site-packages\pillow-13.0.0.dist-info\WHEEL
+.venv\Lib\site-packages\pip-26.3.1.dist-info\entry_points.txt
+.venv\Lib\site-packages\pip-26.3.1.dist-info\INSTALLER
+.venv\Lib\site-packages\pip-26.3.1.dist-info\METADATA
+.venv\Lib\site-packages\pip-26.3.1.dist-info\RECORD
+.venv\Lib\site-packages\pip-26.3.1.dist-info\WHEEL
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\INSTALLER
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\METADATA
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\RECORD
+.venv\Lib\site-packages\pyparsing-3.3.3.dist-info\WHEEL
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\INSTALLER
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\METADATA
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\RECORD
+.venv\Lib\site-packages\python_dateutil-4.0.0.dist-info\WHEEL
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\INSTALLER
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\METADATA
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\RECORD
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\top_level.txt
+.venv\Lib\site-packages\tzdata-2026.6.dist-info\WHEEL
+
+11. PAQUETS PYTHON INSTALLES DANS L'ENVIRONNEMENT ACTIF
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+numpy==2.5.5
+packaging==26.4
+pillow==13.0.0
+pip==26.3.1
+pyparsing==3.3.3
+python-dateutil==4.0.0
+tzdata==2026.6
+
+12. REPARTITION DES TYPES DE FICHIERS DU PROJET
+.py : 471
+[sans extension] : 35
+.typed : 15
+.txt : 13
+.exe : 11
+.json : 11
+.png : 10
+.bak : 5
+.md : 5
+.bat : 3
+.tsv : 2
+.tag : 2
+.set : 2
+.apache : 2
+.gz : 2
+.gitignore : 2
+.bsd : 2
+.pem : 1
+.js : 1
+.ps1 : 1
+.pth : 1
+.rst : 1
+.fish : 1
+.csh : 1
+.cfg : 1
+.vmrk : 1
+.zip : 1
+.nu : 1
+
+13. FIN DU RAPPORT
+============================================================

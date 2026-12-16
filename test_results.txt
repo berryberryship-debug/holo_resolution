@@ -1,0 +1,58 @@
+test_diagonal_qubit_metric (test_bures_geometry.TestBuresGeometry.test_diagonal_qubit_metric) ... ok
+test_fidelity_bounds (test_bures_geometry.TestBuresGeometry.test_fidelity_bounds) ... ok
+test_fidelity_symmetry (test_bures_geometry.TestBuresGeometry.test_fidelity_symmetry) ... ok
+test_identical_states (test_bures_geometry.TestBuresGeometry.test_identical_states) ... ok
+test_invalid_inputs (test_bures_geometry.TestBuresGeometry.test_invalid_inputs) ... ok
+test_metric_is_symmetric_and_positive_semidefinite (test_bures_geometry.TestBuresGeometry.test_metric_is_symmetric_and_positive_semidefinite) ... ok
+test_orthogonal_pure_states (test_bures_geometry.TestBuresGeometry.test_orthogonal_pure_states) ... ok
+test_pure_qubit_fubini_study_metric (test_bures_geometry.TestBuresGeometry.test_pure_qubit_fubini_study_metric) ... ok
+test_pure_state_fidelity (test_bures_geometry.TestBuresGeometry.test_pure_state_fidelity) ... FAIL
+test_zero_tangent (test_bures_geometry.TestBuresGeometry.test_zero_tangent) ... ok
+test_audit_dictionary (test_channel_interface.TestChannelInterface.test_audit_dictionary) ... ok
+test_cptp_and_dio_residuals (test_channel_interface.TestChannelInterface.test_cptp_and_dio_residuals) ... ok
+test_fidelity_matches_analytic_expression (test_channel_interface.TestChannelInterface.test_fidelity_matches_analytic_expression) ... ok
+test_full_leakage_removes_coherence (test_channel_interface.TestChannelInterface.test_full_leakage_removes_coherence) ... ok
+test_intermediate_leakage_attenuates_l1_coherence (test_channel_interface.TestChannelInterface.test_intermediate_leakage_attenuates_l1_coherence) ... ok
+test_invalid_inputs (test_channel_interface.TestChannelInterface.test_invalid_inputs) ... ok
+test_isometric_embedding_dimension (test_channel_interface.TestChannelInterface.test_isometric_embedding_dimension) ... ok
+test_isometric_embedding_preserves_state (test_channel_interface.TestChannelInterface.test_isometric_embedding_preserves_state) ... ok
+test_no_leakage_preserves_input (test_channel_interface.TestChannelInterface.test_no_leakage_preserves_input) ... ok
+test_coherence_profile (test_coherence_measures.TestCoherenceMeasures.test_coherence_profile) ... ok
+test_diagonal_mixed_state (test_coherence_measures.TestCoherenceMeasures.test_diagonal_mixed_state) ... ok
+test_invalid_matrices (test_coherence_measures.TestCoherenceMeasures.test_invalid_matrices) ... ok
+test_maximally_mixed_state (test_coherence_measures.TestCoherenceMeasures.test_maximally_mixed_state) ... ok
+test_mixed_coherent_state (test_coherence_measures.TestCoherenceMeasures.test_mixed_coherent_state) ... ok
+test_phase_invariance (test_coherence_measures.TestCoherenceMeasures.test_phase_invariance) ... ok
+test_pure_basis_state (test_coherence_measures.TestCoherenceMeasures.test_pure_basis_state) ... ok
+test_pure_superposition (test_coherence_measures.TestCoherenceMeasures.test_pure_superposition) ... ok
+test_analytic_output (test_quantum_channels.TestQuantumChannels.test_analytic_output) ... ok
+test_dio_covariance (test_quantum_channels.TestQuantumChannels.test_dio_covariance) ... ok
+test_full_leakage (test_quantum_channels.TestQuantumChannels.test_full_leakage) ... ok
+test_invalid_inputs_are_rejected (test_quantum_channels.TestQuantumChannels.test_invalid_inputs_are_rejected) ... ok
+test_kraus_completeness (test_quantum_channels.TestQuantumChannels.test_kraus_completeness) ... ok
+test_kraus_dimensions (test_quantum_channels.TestQuantumChannels.test_kraus_dimensions) ... ok
+test_output_is_valid_density_matrix (test_quantum_channels.TestQuantumChannels.test_output_is_valid_density_matrix) ... ok
+test_trace_preservation (test_quantum_channels.TestQuantumChannels.test_trace_preservation) ... ok
+test_zero_leakage_isometric_embedding (test_quantum_channels.TestQuantumChannels.test_zero_leakage_isometric_embedding) ... ok
+
+======================================================================
+FAIL: test_pure_state_fidelity (test_bures_geometry.TestBuresGeometry.test_pure_state_fidelity)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Utilisateur\holo_resolution\tests\test_bures_geometry.py", line 76, in test_pure_state_fidelity
+    self.assertAlmostEqual(
+    ~~~~~~~~~~~~~~~~~~~~~~^
+        uhlmann_fidelity(rho, sigma),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        expected,
+        ^^^^^^^^^
+        places=12,
+        ^^^^^^^^^^
+    )
+    ^
+AssertionError: 0.8483533683984611 != np.float64(0.8483533546735827) within 12 places (np.float64(1.3724878344945068e-08) difference)
+
+----------------------------------------------------------------------
+Ran 36 tests in 0.292s
+
+FAILED (failures=1)
