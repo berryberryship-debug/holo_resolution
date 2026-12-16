@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -26,10 +27,12 @@ Energie :
     H = diag(0,e1,e2)
     E(x,y) = <psi|H|psi>
 
-Le fichier distingue :
-    - les expressions analytiques ;
-    - les evaluations numeriques ;
-    - les projections sur des sous-espaces.
+Corrections integrees :
+    - facteur angulaire de volume_numerique ;
+    - bases de sous-espaces au format 3 x k ;
+    - validations numeriques et dimensionnelles ;
+    - controles de positivite et de finitude ;
+    - controles geometriques et numeriques conserves.
 
 Aucune interpretation phenomenologique n'est imposee.
 """
@@ -42,6 +45,33 @@ TOLERANCE = 1e-10
 
 
 # ==============================================================
+# 0. VALIDATION DES ENTREES
+# ==============================================================
+
+def verifier_reels_finis(*valeurs):
+    """Verifie que les valeurs fournies sont reelles et finies."""
+
+    for valeur in valeurs:
+        if not np.isscalar(valeur):
+            raise ValueError("Une valeur scalaire est attendue.")
+
+        if not np.isfinite(valeur):
+            raise ValueError("Les valeurs doivent etre finies.")
+
+
+def verifier_resolution(n, minimum=2):
+    """Verifie une resolution entiere suffisante."""
+
+    if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+        raise ValueError("La resolution doit etre un entier.")
+
+    if n < minimum:
+        raise ValueError(
+            f"La resolution doit etre superieure ou egale a {minimum}."
+        )
+
+
+# ==============================================================
 # 1. FAMILLE D'ETATS
 # ==============================================================
 
@@ -49,6 +79,9 @@ def etat(x, y):
     """
     Retourne l'etat normalise |psi(x,y)> dans C³.
     """
+
+    verifier_reels_finis(x, y)
+
     norme = np.sqrt(1.0 + x*x + y*y)
 
     return np.array(
@@ -61,7 +94,19 @@ def projecteur(psi):
     """
     Projecteur orthogonal |psi><psi|.
     """
+
     psi = np.asarray(psi, dtype=complex)
+
+    if psi.ndim != 1 or psi.size != DIM:
+        raise ValueError("psi doit etre un vecteur de dimension 3.")
+
+    if not np.all(np.isfinite(psi)):
+        raise ValueError("psi contient des valeurs non finies.")
+
+    norme = np.vdot(psi, psi).real
+
+    if not np.isclose(norme, 1.0, atol=TOLERANCE):
+        raise ValueError("psi doit etre normalise.")
 
     return np.outer(psi, psi.conj())
 
@@ -70,6 +115,7 @@ def normalisation(x, y):
     """
     Calcule <psi|psi>.
     """
+
     psi = etat(x, y)
 
     return float(np.real(np.vdot(psi, psi)))
@@ -86,6 +132,8 @@ def derivees_analytique(x, y):
     psi = (1,x,y) / sqrt(D)
     D = 1+x²+y²
     """
+
+    verifier_reels_finis(x, y)
 
     D = 1.0 + x*x + y*y
     D32 = D ** 1.5
@@ -114,11 +162,22 @@ def derivees_analytique(x, y):
 def derivees_numeriques(x, y, h=1e-6):
     """
     Derivees centrales numeriques.
+
     Utilisees pour controler les derivees analytiques.
     """
 
-    d0 = (etat(x + h, y) - etat(x - h, y)) / (2.0*h)
-    d1 = (etat(x, y + h) - etat(x, y - h)) / (2.0*h)
+    verifier_reels_finis(x, y, h)
+
+    if h <= 0:
+        raise ValueError("Le pas h doit etre strictement positif.")
+
+    d0 = (
+        etat(x + h, y) - etat(x - h, y)
+    ) / (2.0*h)
+
+    d1 = (
+        etat(x, y + h) - etat(x, y - h)
+    ) / (2.0*h)
 
     return d0, d1
 
@@ -132,7 +191,6 @@ def tenseur(x, y, analytique=True, h=1e-6):
     Calcule :
 
         Q_ab = <d_a psi | (I - |psi><psi|) | d_b psi>
-
     """
 
     psi = etat(x, y)
@@ -142,7 +200,9 @@ def tenseur(x, y, analytique=True, h=1e-6):
     else:
         derivees = derivees_numeriques(x, y, h)
 
-    P_perp = np.eye(DIM, dtype=complex) - projecteur(psi)
+    P_perp = (
+        np.eye(DIM, dtype=complex) - projecteur(psi)
+    )
 
     Q = np.zeros((2, 2), dtype=complex)
 
@@ -158,7 +218,7 @@ def tenseur(x, y, analytique=True, h=1e-6):
 
 def metrique(x, y):
     """
-    Metrique de Fubini-Study induite par la famille d'etats.
+    Metrique induite par la famille d'etats.
     """
 
     Q = tenseur(x, y, analytique=True)
@@ -170,6 +230,8 @@ def metrique_analytique(x, y):
     """
     Expression analytique exacte de la metrique.
     """
+
+    verifier_reels_finis(x, y)
 
     D = 1.0 + x*x + y*y
 
@@ -185,8 +247,11 @@ def metrique_analytique(x, y):
 def determinant_metrique(x, y):
     """
     Determinant analytique :
+
         det(g) = (1+x²+y²)^(-3)
     """
+
+    verifier_reels_finis(x, y)
 
     return (1.0 + x*x + y*y) ** -3
 
@@ -194,8 +259,11 @@ def determinant_metrique(x, y):
 def densite_analytique(x, y):
     """
     Densite volumique :
+
         sqrt(det(g)) = (1+x²+y²)^(-3/2)
     """
+
+    verifier_reels_finis(x, y)
 
     return (1.0 + x*x + y*y) ** -1.5
 
@@ -209,7 +277,9 @@ def densite(x, y):
     det = float(np.linalg.det(g))
 
     if det < -TOLERANCE:
-        raise ValueError("Determinant negatif : metrique non positive.")
+        raise ValueError(
+            "Determinant negatif : metrique non positive."
+        )
 
     return float(np.sqrt(max(det, 0.0)))
 
@@ -218,6 +288,15 @@ def densite_grille(X, Y):
     """
     Version vectorisee de la densite analytique.
     """
+
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+
+    if not np.all(np.isfinite(X)):
+        raise ValueError("X contient des valeurs non finies.")
+
+    if not np.all(np.isfinite(Y)):
+        raise ValueError("Y contient des valeurs non finies.")
 
     return (1.0 + X*X + Y*Y) ** -1.5
 
@@ -233,8 +312,12 @@ def volume_analytique(R):
         V(R) = 2*pi*(1 - 1/sqrt(1+R²))
     """
 
+    verifier_reels_finis(R)
+
     if R <= 0:
-        raise ValueError("Le rayon R doit etre strictement positif.")
+        raise ValueError(
+            "Le rayon R doit etre strictement positif."
+        )
 
     return float(
         2.0 * np.pi *
@@ -245,10 +328,28 @@ def volume_analytique(R):
 def volume_numerique(R, n=400):
     """
     Integration numerique en coordonnees polaires.
+
+    Methode :
+        - discretisation radiale au point milieu ;
+        - integration angulaire uniforme ;
+        - somme radiale multipliee par 2*pi.
+
+    L'integrande est independant de theta.
+
+    Le facteur angulaire total est donc :
+
+        n * dt = 2*pi
+
+    Cette version corrige l'oubli du facteur angulaire
+    present dans la version precedente.
     """
 
-    if R <= 0 or n < 2:
-        raise ValueError("Parametres invalides.")
+    verifier_reels_finis(R)
+
+    if R <= 0:
+        raise ValueError("R doit etre strictement positif.")
+
+    verifier_resolution(n)
 
     dr = R / n
     dt = 2.0 * np.pi / n
@@ -257,9 +358,11 @@ def volume_numerique(R, n=400):
 
     densite_r = (1.0 + r*r) ** -1.5
 
-    integrale = np.sum(
-        densite_r * r * dr * dt
+    integrale_radiale = np.sum(
+        densite_r * r * dr
     )
+
+    integrale = integrale_radiale * dt * n
 
     return float(integrale)
 
@@ -278,8 +381,12 @@ def hamiltonien(e1, e2):
         0 < e1 < e2
     """
 
+    verifier_reels_finis(e1, e2)
+
     if not (0.0 < e1 < e2):
-        raise ValueError("Il faut respecter 0 < e1 < e2.")
+        raise ValueError(
+            "Il faut respecter 0 < e1 < e2."
+        )
 
     return np.diag(
         np.array([0.0, e1, e2], dtype=complex)
@@ -294,10 +401,23 @@ def verifier_hamiltonien(H):
     H = np.asarray(H, dtype=complex)
 
     if H.shape != (DIM, DIM):
-        raise ValueError("H doit etre une matrice 3x3.")
+        raise ValueError(
+            "H doit etre une matrice 3x3."
+        )
 
-    if not np.allclose(H, H.conj().T, atol=TOLERANCE):
-        raise ValueError("H doit etre auto-adjoint.")
+    if not np.all(np.isfinite(H)):
+        raise ValueError(
+            "H contient des valeurs non finies."
+        )
+
+    if not np.allclose(
+        H,
+        H.conj().T,
+        atol=TOLERANCE
+    ):
+        raise ValueError(
+            "H doit etre auto-adjoint."
+        )
 
     return H
 
@@ -330,25 +450,42 @@ def energie_relative(x, y, H):
 
     E0 = float(np.linalg.eigvalsh(H).min())
 
-    return max(0.0, energie(x, y, H) - E0)
+    valeur = energie(x, y, H) - E0
+
+    return float(max(0.0, valeur))
 
 
 def energie_grille(X, Y, H):
     """
     Energie vectorisee.
 
-    Cette expression est generale pour un Hamiltonien 3x3
+    Expression generale pour un Hamiltonien 3x3
     auto-adjoint, y compris avec des termes hors diagonale.
+
+    Les coordonnees de la famille sont reelles.
+    Le calcul conserve les termes complexes de H.
     """
 
     H = verifier_hamiltonien(H)
+
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+
+    if not np.all(np.isfinite(X)):
+        raise ValueError("X contient des valeurs non finies.")
+
+    if not np.all(np.isfinite(Y)):
+        raise ValueError("Y contient des valeurs non finies.")
+
+    if X.shape != Y.shape:
+        raise ValueError(
+            "X et Y doivent avoir les memes dimensions."
+        )
 
     psi0 = 1.0 / np.sqrt(1.0 + X*X + Y*Y)
     psi1 = X * psi0
     psi2 = Y * psi0
 
-    # Les coordonnees de la famille sont reelles.
-    # Le calcul vectorise conserve les termes complexes de H.
     p = np.stack(
         [psi0, psi1, psi2],
         axis=-1
@@ -369,7 +506,11 @@ def energie_relative_grille(X, Y, H):
     Energie relative vectorisee.
     """
 
-    E0 = float(np.linalg.eigvalsh(verifier_hamiltonien(H)).min())
+    H = verifier_hamiltonien(H)
+
+    E0 = float(
+        np.linalg.eigvalsh(H).min()
+    )
 
     return np.maximum(
         energie_grille(X, Y, H) - E0,
@@ -386,8 +527,18 @@ def base_orthonormale(base, tolerance=TOLERANCE):
     Construit une base orthonormale du sous-espace engendre
     par les vecteurs fournis.
 
+    Convention stricte :
+        base est une matrice de dimension 3 x k.
+
+    Les vecteurs de base sont places en colonnes.
+
     Utilise une SVD pour traiter les bases dependantes.
     """
+
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError(
+            "La tolerance doit etre strictement positive."
+        )
 
     A = np.asarray(base, dtype=complex)
 
@@ -395,17 +546,35 @@ def base_orthonormale(base, tolerance=TOLERANCE):
         A = A.reshape(-1, 1)
 
     if A.ndim != 2 or A.shape[0] != DIM:
-        raise ValueError("La base doit etre une matrice 3 x k.")
+        raise ValueError(
+            "La base doit etre une matrice 3 x k."
+        )
+
+    if not np.all(np.isfinite(A)):
+        raise ValueError(
+            "La base contient des valeurs non finies."
+        )
 
     if A.shape[1] == 0:
-        return np.empty((DIM, 0), dtype=complex)
+        return np.empty(
+            (DIM, 0),
+            dtype=complex
+        )
 
-    U, S, _ = np.linalg.svd(A, full_matrices=False)
+    U, S, _ = np.linalg.svd(
+        A,
+        full_matrices=False
+    )
 
     if len(S) == 0 or S[0] == 0:
-        return np.empty((DIM, 0), dtype=complex)
+        return np.empty(
+            (DIM, 0),
+            dtype=complex
+        )
 
-    rang = int(np.sum(S > tolerance * S[0]))
+    rang = int(
+        np.sum(S > tolerance * S[0])
+    )
 
     return U[:, :rang]
 
@@ -423,18 +592,43 @@ def projecteur_sous_espace(base):
 def base_depuis_projecteur(P, tolerance=TOLERANCE):
     """
     Extrait une base orthonormale depuis un projecteur.
+
+    Verifie :
+        - la dimension ;
+        - l'hermiticite ;
+        - l'idempotence ;
+        - la finitude des elements.
     """
 
     P = np.asarray(P, dtype=complex)
 
     if P.shape != (DIM, DIM):
-        raise ValueError("Le projecteur doit etre de dimension 3x3.")
+        raise ValueError(
+            "Le projecteur doit etre de dimension 3x3."
+        )
 
-    if not np.allclose(P, P.conj().T, atol=tolerance):
-        raise ValueError("Le projecteur doit etre hermitien.")
+    if not np.all(np.isfinite(P)):
+        raise ValueError(
+            "Le projecteur contient des valeurs non finies."
+        )
 
-    if not np.allclose(P @ P, P, atol=tolerance):
-        raise ValueError("La matrice fournie n'est pas un projecteur.")
+    if not np.allclose(
+        P,
+        P.conj().T,
+        atol=tolerance
+    ):
+        raise ValueError(
+            "Le projecteur doit etre hermitien."
+        )
+
+    if not np.allclose(
+        P @ P,
+        P,
+        atol=tolerance
+    ):
+        raise ValueError(
+            "La matrice fournie n'est pas un projecteur."
+        )
 
     valeurs, vecteurs = np.linalg.eigh(P)
 
@@ -443,15 +637,26 @@ def base_depuis_projecteur(P, tolerance=TOLERANCE):
     return vecteurs[:, masque]
 
 
-def dimension_intersection(P1, P2, tolerance=1e-8):
+def dimension_intersection(
+    P1,
+    P2,
+    tolerance=1e-8
+):
     """
     Dimension de H1 inter H2.
 
-    Pour deux bases orthonormales Q1 et Q2, les valeurs
-    singulieres de Q1†Q2 sont les cosinus des angles principaux.
+    Pour deux bases orthonormales Q1 et Q2,
+    les valeurs singulieres de Q1†Q2 sont les cosinus
+    des angles principaux.
 
-    Une valeur singuliere egale a 1 indique une direction commune.
+    Une valeur singuliere egale a 1 indique
+    une direction commune.
     """
+
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError(
+            "La tolerance doit etre strictement positive."
+        )
 
     Q1 = base_depuis_projecteur(P1)
     Q2 = base_depuis_projecteur(P2)
@@ -466,7 +671,11 @@ def dimension_intersection(P1, P2, tolerance=1e-8):
         compute_uv=False
     )
 
-    return int(np.sum(np.abs(valeurs - 1.0) <= tolerance))
+    return int(
+        np.sum(
+            np.abs(valeurs - 1.0) <= tolerance
+        )
+    )
 
 
 # ==============================================================
@@ -488,17 +697,51 @@ def controle_geometrie(x=0.45, y=-0.70):
     d_exact = derivees_analytique(x, y)
 
     ecart_derivees = max(
-        np.linalg.norm(d_num[k] - d_exact[k])
+        np.linalg.norm(
+            d_num[k] - d_exact[k]
+        )
         for k in range(2)
     )
 
     return {
-        "metrique_ecart": float(np.max(np.abs(g_num - g_exact))),
+        "metrique_ecart": float(
+            np.max(np.abs(g_num - g_exact))
+        ),
         "densite_numerique": rho_num,
         "densite_analytique": rho_exact,
-        "densite_ecart": abs(rho_num - rho_exact),
-        "derivees_ecart": float(ecart_derivees),
+        "densite_ecart": abs(
+            rho_num - rho_exact
+        ),
+        "derivees_ecart": float(
+            ecart_derivees
+        ),
     }
+
+
+def controle_volume(R=3.0, resolutions=(50, 100, 200, 400)):
+    """
+    Compare les volumes numeriques et analytiques
+    sur plusieurs resolutions.
+    """
+
+    va = volume_analytique(R)
+
+    resultats = []
+
+    for n in resolutions:
+
+        vn = volume_numerique(R, n)
+
+        erreur = abs(vn - va) / va
+
+        resultats.append({
+            "resolution": n,
+            "volume_numerique": vn,
+            "volume_analytique": va,
+            "erreur_relative": erreur,
+        })
+
+    return resultats
 
 
 # ==============================================================
@@ -507,75 +750,198 @@ def controle_geometrie(x=0.45, y=-0.70):
 
 def main():
 
+    print()
     print("HOLO-RESOLUTION - fichier 1/2 - construction")
-    print("=" * 68)
+    print("=" * 72)
 
     x, y = 0.45, -0.70
 
     H = hamiltonien(1.0, 2.0)
 
+    # ----------------------------------------------------------
+    # Famille d'etats
+    # ----------------------------------------------------------
+
     print("\n[1] Famille d'etats")
-    print(f"  dimension de H       : {DIM}")
-    print(f"  normalisation        : {normalisation(x, y):.12f}")
+
+    print(f"  Dimension de H       : {DIM}")
+    print(
+        f"  Normalisation        : "
+        f"{normalisation(x, y):.12f}"
+    )
+
+    # ----------------------------------------------------------
+    # Geometrie
+    # ----------------------------------------------------------
 
     print("\n[2] Geometrie")
+
     audit = controle_geometrie(x, y)
 
-    print(f"  ecart metrique       : {audit['metrique_ecart']:.3e}")
-    print(f"  ecart densite        : {audit['densite_ecart']:.3e}")
-    print(f"  ecart derivees       : {audit['derivees_ecart']:.3e}")
+    print(
+        f"  Ecart metrique       : "
+        f"{audit['metrique_ecart']:.3e}"
+    )
+
+    print(
+        f"  Ecart densite        : "
+        f"{audit['densite_ecart']:.3e}"
+    )
+
+    print(
+        f"  Ecart derivees       : "
+        f"{audit['derivees_ecart']:.3e}"
+    )
+
+    # ----------------------------------------------------------
+    # Volume
+    # ----------------------------------------------------------
 
     print("\n[3] Volume du disque")
+
     R = 3.0
 
-    vn = volume_numerique(R)
     va = volume_analytique(R)
 
-    print(f"  rayon                : {R:.3f}")
-    print(f"  volume numerique     : {vn:.10f}")
-    print(f"  volume analytique    : {va:.10f}")
-    print(f"  erreur relative      : {abs(vn-va)/va:.3e}")
+    print(f"  Rayon                : {R:.3f}")
+    print(f"  Volume analytique    : {va:.10f}")
+
+    print(
+        "\n  Resolution   Volume numerique   Erreur relative"
+    )
+
+    resultats_volume = controle_volume(R)
+
+    for ligne in resultats_volume:
+
+        print(
+            f"  {ligne['resolution']:8d}   "
+            f"{ligne['volume_numerique']:.10f}   "
+            f"{ligne['erreur_relative']:.3e}"
+        )
+
+    # ----------------------------------------------------------
+    # Energie
+    # ----------------------------------------------------------
 
     print("\n[4] Energie")
-    print(f"  spectre H            : {np.linalg.eigvalsh(H)}")
-    print(f"  energie E(x,y)       : {energie(x, y, H):.10f}")
-    print(f"  energie relative     : {energie_relative(x, y, H):.10f}")
+
+    print(
+        f"  Spectre H             : "
+        f"{np.linalg.eigvalsh(H)}"
+    )
+
+    print(
+        f"  Energie E(x,y)        : "
+        f"{energie(x, y, H):.10f}"
+    )
+
+    print(
+        f"  Energie relative      : "
+        f"{energie_relative(x, y, H):.10f}"
+    )
+
+    # ----------------------------------------------------------
+    # Sous-espaces
+    # ----------------------------------------------------------
 
     print("\n[5] Intersection des sous-espaces")
 
-    H1 = projecteur_sous_espace(
-        [[1, 0, 0], [0, 1, 0]]
+    # Les vecteurs de base sont places en colonnes.
+    base_H1 = np.array(
+        [
+            [1, 0],
+            [0, 1],
+            [0, 0]
+        ],
+        dtype=complex
     )
 
-    H2 = projecteur_sous_espace(
-        [[0, 1, 0], [0, 0, 1]]
+    base_H2 = np.array(
+        [
+            [0, 0],
+            [1, 0],
+            [0, 1]
+        ],
+        dtype=complex
     )
+
+    H1 = projecteur_sous_espace(base_H1)
+    H2 = projecteur_sous_espace(base_H2)
 
     print(
         "  dim(H1 inter H2)     : "
         f"{dimension_intersection(H1, H2)}"
     )
 
-    # Controle d'un cas sans direction commune.
-    H3 = projecteur_sous_espace(
-        [[1, 0, 0]]
+    # Cas sans direction commune.
+    base_H3 = np.array(
+        [
+            [1],
+            [0],
+            [0]
+        ],
+        dtype=complex
     )
 
-    H4 = projecteur_sous_espace(
-        [[0, 1, 0]]
+    base_H4 = np.array(
+        [
+            [0],
+            [1],
+            [0]
+        ],
+        dtype=complex
     )
+
+    H3 = projecteur_sous_espace(base_H3)
+    H4 = projecteur_sous_espace(base_H4)
 
     print(
         "  dim(H3 inter H4)     : "
         f"{dimension_intersection(H3, H4)}"
     )
 
-    print("\n[6] Statut")
+    # ----------------------------------------------------------
+    # Verification des projecteurs
+    # ----------------------------------------------------------
+
+    print("\n[6] Verification des projecteurs")
+
+    print(
+        "  H1 hermitien         : "
+        f"{np.allclose(H1, H1.conj().T)}"
+    )
+
+    print(
+        "  H1 idempotent        : "
+        f"{np.allclose(H1 @ H1, H1)}"
+    )
+
+    print(
+        "  H2 hermitien         : "
+        f"{np.allclose(H2, H2.conj().T)}"
+    )
+
+    print(
+        "  H2 idempotent        : "
+        f"{np.allclose(H2 @ H2, H2)}"
+    )
+
+    # ----------------------------------------------------------
+    # Statut
+    # ----------------------------------------------------------
+
+    print("\n[7] Statut")
+
     print("  Construction analytique disponible.")
     print("  Comparaisons numeriques executees.")
+    print("  Integration polaire corrigee.")
+    print("  Bases de sous-espaces corrigees.")
     print("  Aucune conclusion phenomenologique.")
 
-    print("=" * 68)
+    print("\n" + "=" * 72)
+    print("FIN DE LA CONSTRUCTION")
+    print("=" * 72)
 
 
 if __name__ == "__main__":
