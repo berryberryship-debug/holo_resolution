@@ -2,38 +2,43 @@
 
 Independent of holo_resolution_v7.py. R, G and H are supplied explicitly;
 this module never imports, executes, edits, or overwrites the V7.4 master.
-
 Dependency: NumPy.
 """
 from __future__ import annotations
 
 from typing import Iterable, Literal
-
 import numpy as np
 
 Array = np.ndarray
 Normalization = Literal["raw", "global", "individual"]
-
 _HERMITIAN_ATOL = 1e-10
 _DEFAULT_ZERO_TOL = 1e-12
 
 
-# ---------------------------------------------------------------------------
-# Validation primitives
-# ---------------------------------------------------------------------------
+def _finite_nonnegative_tolerance(value: float, name: str) -> float:
+    """Return a finite non-negative scalar tolerance."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a finite non-negative real number")
+
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"{name} must be a finite non-negative real number"
+        ) from exc
+
+    if not np.isfinite(result) or result < 0:
+        raise ValueError(f"{name} must be finite and non-negative")
+
+    return result
+
 
 def _square_matrix(value: Array, name: str) -> Array:
-    try:
-        a = np.asarray(value, dtype=np.complex128)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{name} must be a numeric matrix") from exc
-
+    a = np.asarray(value, dtype=np.complex128)
     if a.ndim != 2 or a.shape[0] != a.shape[1]:
         raise ValueError(f"{name} must be a square matrix")
-
     if not np.all(np.isfinite(a)):
         raise ValueError(f"{name} contains non-finite values")
-
     return a
 
 
@@ -53,77 +58,53 @@ def _assert_hermitian(
         )
 
 
-def _validate_nonnegative_finite_tolerance(
-    value: float,
-    name: str,
-) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{name} must be a finite non-negative number") from exc
-
-    if not np.isfinite(result) or result < 0:
-        raise ValueError(f"{name} must be finite and non-negative")
-
-    return result
-
-
 def _finite_coordinates(q: Array, expected: int) -> Array:
-    try:
-        raw = np.asarray(q)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("q must be a numeric one-dimensional vector") from exc
+    qv = np.asarray(q, dtype=float)
 
-    if np.iscomplexobj(raw):
-        raise ValueError("q must contain real coordinates, not complex values")
-
-    try:
-        qv = np.asarray(raw, dtype=float)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("q must contain real numeric coordinates") from exc
-
-    if qv.ndim != 1 or qv.size != expected:
+    if qv.ndim != 1 or qv.size != expected or not np.all(np.isfinite(qv)):
         raise ValueError(
-            "q must be a one-dimensional vector "
+            "q must be a finite one-dimensional vector "
             "with one coordinate per generator"
         )
-
-    if not np.all(np.isfinite(qv)):
-        raise ValueError("q contains non-finite coordinates")
 
     return qv
 
 
-# ---------------------------------------------------------------------------
-# Hermitian matrix operations
-# ---------------------------------------------------------------------------
+def _hermitian_real_vector(a: Array) -> Array:
+    """Isometric real-coordinate representation of a Hermitian matrix.
+
+    The diagonal is represented directly. Each upper-triangular
+    off-diagonal entry contributes sqrt(2)*Re and sqrt(2)*Im.
+
+    Therefore the Euclidean norm of the vector equals the Frobenius
+    norm of the original Hermitian matrix.
+    """
+    n = a.shape[0]
+    values = [np.diag(a).real]
+
+    if n > 1:
+        i, j = np.triu_indices(n, k=1)
+        scale = np.sqrt(2.0)
+
+        values.append(scale * a[i, j].real)
+        values.append(scale * a[i, j].imag)
+
+    return np.concatenate(values).astype(float, copy=False)
+
 
 def hermitian_exponential(generator: Array, coordinate: float) -> Array:
-    """Spectral evaluation of exp(-i coordinate A)."""
-
+    """Spectral evaluation of exp(-i coordinate A), with unitary input checks."""
     a = _square_matrix(generator, "generator")
     _assert_hermitian(a, "generator")
 
-    try:
-        raw_coordinate = np.asarray(coordinate)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("coordinate must be a finite real scalar") from exc
-
-    if np.iscomplexobj(raw_coordinate):
-        raise ValueError("coordinate must be real")
-
-    try:
-        x = float(raw_coordinate)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("coordinate must be a finite real scalar") from exc
-
+    x = float(coordinate)
     if not np.isfinite(x):
         raise ValueError("coordinate must be finite")
 
     eigenvalues, eigenvectors = np.linalg.eigh(a)
-
-    phases = np.exp(-1j * x * eigenvalues)
-    result = (eigenvectors * phases) @ eigenvectors.conj().T
+    result = (
+        eigenvectors * np.exp(-1j * x * eigenvalues)
+    ) @ eigenvectors.conj().T
 
     residual = float(
         np.linalg.norm(
@@ -141,13 +122,11 @@ def hermitian_exponential(generator: Array, coordinate: float) -> Array:
 
 
 def traceless_part(a: Array) -> Array:
-    """Remove the scalar component of a Hermitian matrix."""
-
+    """Remove the scalar component of a Hermitian matrix without rescaling."""
     x = _square_matrix(a, "matrix")
     _assert_hermitian(x, "matrix")
 
     n = x.shape[0]
-
     return x - (np.trace(x) / n) * np.eye(
         n,
         dtype=np.complex128,
@@ -159,12 +138,8 @@ def center_and_normalize(
     *,
     zero_tol: float = _DEFAULT_ZERO_TOL,
 ) -> Array:
-    """Remove trace and normalize by Frobenius norm."""
-
-    zero_tol = _validate_nonnegative_finite_tolerance(
-        zero_tol,
-        "zero_tol",
-    )
+    """Remove trace and normalize by Frobenius norm; reject a zero generator."""
+    zero_tol = _finite_nonnegative_tolerance(zero_tol, "zero_tol")
 
     centered = traceless_part(a)
     norm = float(np.linalg.norm(centered, ord="fro"))
@@ -177,10 +152,6 @@ def center_and_normalize(
     return centered / norm
 
 
-# ---------------------------------------------------------------------------
-# Six-generator construction
-# ---------------------------------------------------------------------------
-
 def six_generators(
     R: Array,
     G: Array,
@@ -189,47 +160,32 @@ def six_generators(
     normalize: Normalization | bool = "individual",
     zero_tol: float = _DEFAULT_ZERO_TOL,
 ) -> tuple[Array, ...]:
-    """Build (R,G,H,i[R,G],i[R,H],i[G,H]).
+    """Build (R,G,H,i[R,G],i[R,H],i[G,H]) as traceless Hermitian matrices.
 
     Modes:
-        raw:
-            Preserve relative amplitudes.
+    - raw: preserves relative amplitudes;
+    - global: applies one common Frobenius scale;
+    - individual: normalizes each nonzero generator separately.
 
-        global:
-            Apply one common Frobenius scale.
-
-        individual:
-            Normalize each nonzero generator separately.
-
-    Zero generators remain zero in every mode.
+    Zero generators remain exactly zero in every mode and are diagnosed
+    by generator_diagnostics.
 
     Boolean compatibility:
-        True  -> individual
-        False -> raw
+    True means individual; False means raw.
     """
-
-    zero_tol = _validate_nonnegative_finite_tolerance(
-        zero_tol,
-        "zero_tol",
-    )
-
     matrices = [
-        _square_matrix(value, name)
-        for value, name in (
-            (R, "R"),
-            (G, "G"),
-            (H, "H"),
-        )
+        _square_matrix(x, name)
+        for x, name in ((R, "R"), (G, "G"), (H, "H"))
     ]
 
-    if len({matrix.shape for matrix in matrices}) != 1:
+    if len({x.shape for x in matrices}) != 1:
         raise ValueError("R, G and H must have identical shapes")
 
-    for name, matrix in zip(("R", "G", "H"), matrices):
-        _assert_hermitian(matrix, name)
+    for name, a in zip(("R", "G", "H"), matrices):
+        _assert_hermitian(a, name)
 
     if isinstance(normalize, (bool, np.bool_)):
-        mode = "individual" if normalize else "raw"
+        mode: str = "individual" if normalize else "raw"
     else:
         mode = str(normalize).lower()
 
@@ -237,6 +193,8 @@ def six_generators(
         raise ValueError(
             "normalize must be 'raw', 'global', or 'individual'"
         )
+
+    zero_tol = _finite_nonnegative_tolerance(zero_tol, "zero_tol")
 
     r, g, h = matrices
 
@@ -250,8 +208,7 @@ def six_generators(
     )
 
     centered = tuple(traceless_part(x) for x in raw)
-
-    norms = np.asarray(
+    norms = np.array(
         [np.linalg.norm(x, ord="fro") for x in centered],
         dtype=float,
     )
@@ -271,18 +228,13 @@ def six_generators(
 
     result = []
 
-    for matrix, norm in zip(centered, norms):
-        if norm <= zero_tol:
-            result.append(np.zeros_like(matrix))
-        else:
-            result.append(matrix / norm)
+    for x, norm in zip(centered, norms):
+        result.append(
+            np.zeros_like(x) if norm <= zero_tol else x / norm
+        )
 
     return tuple(result)
 
-
-# ---------------------------------------------------------------------------
-# Generator diagnostics
-# ---------------------------------------------------------------------------
 
 def generator_diagnostics(
     generators: Iterable[Array],
@@ -290,15 +242,11 @@ def generator_diagnostics(
     zero_tol: float = _DEFAULT_ZERO_TOL,
 ) -> dict:
     """Report norms, zero modes, Hermiticity, trace and numerical span rank."""
-
-    zero_tol = _validate_nonnegative_finite_tolerance(
-        zero_tol,
-        "zero_tol",
-    )
+    zero_tol = _finite_nonnegative_tolerance(zero_tol, "zero_tol")
 
     ops = tuple(
-        _square_matrix(value, f"generator[{i}]")
-        for i, value in enumerate(generators)
+        _square_matrix(x, f"generator[{i}]")
+        for i, x in enumerate(generators)
     )
 
     if not ops:
@@ -306,46 +254,42 @@ def generator_diagnostics(
 
     n = ops[0].shape[0]
 
-    if any(matrix.shape != (n, n) for matrix in ops):
-        raise ValueError("all generators must have the same shape")
+    if any(x.shape != (n, n) for x in ops):
+        raise ValueError(
+            "all generators must have the same shape"
+        )
 
     norms = []
     herm_res = []
     trace_abs = []
 
-    for matrix in ops:
-        norms.append(
-            float(np.linalg.norm(matrix, ord="fro"))
-        )
+    for x in ops:
+        norms.append(float(np.linalg.norm(x, ord="fro")))
         herm_res.append(
-            float(
-                np.linalg.norm(
-                    matrix - matrix.conj().T,
-                    ord="fro",
-                )
-            )
+            float(np.linalg.norm(x - x.conj().T, ord="fro"))
         )
-        trace_abs.append(
-            float(abs(np.trace(matrix)))
-        )
+        trace_abs.append(float(abs(np.trace(x))))
 
     scale = max(max(norms), 1.0)
 
-    ops_array = np.stack(ops, axis=0)
-    flattened = ops_array.reshape(len(ops), -1).T
+    flattened = np.stack(
+        [x.reshape(-1) for x in ops],
+        axis=1,
+    )
 
     singular = np.linalg.svd(
         flattened,
         compute_uv=False,
     )
 
-    rank_threshold = zero_tol * max(
-        float(singular[0]) if singular.size else 0.0,
-        1.0,
-    )
-
-    span_rank = int(
-        np.count_nonzero(singular > rank_threshold)
+    span_rank = (
+        int(
+            np.count_nonzero(
+                singular > zero_tol * max(float(singular[0]), 1.0)
+            )
+        )
+        if singular.size
+        else 0
     )
 
     return {
@@ -360,65 +304,44 @@ def generator_diagnostics(
         "trace_absolute_values": trace_abs,
         "linear_span_rank": span_rank,
         "ambient_hermitian_dimension": n * n,
-        "zero_tolerance": zero_tol,
+        "zero_tolerance": float(zero_tol),
     }
 
-
-# ---------------------------------------------------------------------------
-# Lie-bracket closure audit
-# ---------------------------------------------------------------------------
 
 def lie_closure_audit(
     generators: Iterable[Array],
     *,
     tolerance: float = 1e-10,
 ) -> dict:
-    """Test pairwise closure in the real span of supplied generators.
+    """Test closure under the Hermitian bracket {A,B}=i[A,B].
 
-    Hermitian bracket convention:
-        {A,B} = i[A,B]
+    Membership is evaluated in the real linear span of the supplied
+    Hermitian generators. Residuals use the Frobenius norm.
 
-    The coefficients in the linear representation are explicitly real.
-
-    This tests whether every pairwise bracket belongs to the real linear
-    span of the supplied family. It does not construct the complete
-    Lie algebra generated by that family.
+    This is a numerical closure diagnostic, not a proof of Lie-algebra
+    closure for all possible linear combinations.
     """
-
-    tolerance = _validate_nonnegative_finite_tolerance(
+    tolerance = _finite_nonnegative_tolerance(
         tolerance,
         "tolerance",
     )
 
     ops = tuple(
-        _square_matrix(value, f"generator[{i}]")
-        for i, value in enumerate(generators)
+        _square_matrix(x, f"generator[{i}]")
+        for i, x in enumerate(generators)
     )
 
-    if not ops:
-        raise ValueError("generators must be a nonempty family")
-
-    if any(matrix.shape != ops[0].shape for matrix in ops):
+    if not ops or any(x.shape != ops[0].shape for x in ops):
         raise ValueError(
             "generators must be a nonempty family of equal-size matrices"
         )
 
-    for i, matrix in enumerate(ops):
-        _assert_hermitian(matrix, f"generator[{i}]")
+    for i, x in enumerate(ops):
+        _assert_hermitian(x, f"generator[{i}]")
 
-    complex_basis = np.stack(
-        [matrix.reshape(-1) for matrix in ops],
+    basis = np.stack(
+        [_hermitian_real_vector(x) for x in ops],
         axis=1,
-    )
-
-    # Real representation of the complex matrix vector space.
-    # This enforces real coefficients in the linear combination.
-    real_basis = np.concatenate(
-        (
-            complex_basis.real,
-            complex_basis.imag,
-        ),
-        axis=0,
     )
 
     residuals = []
@@ -429,26 +352,17 @@ def lie_closure_audit(
                 ops[i] @ ops[j] - ops[j] @ ops[i]
             )
 
-            target_complex = bracket.reshape(-1)
+            bracket_vector = _hermitian_real_vector(bracket)
 
-            target_real = np.concatenate(
-                (
-                    target_complex.real,
-                    target_complex.imag,
-                )
-            )
-
-            coefficients, *_ = np.linalg.lstsq(
-                real_basis,
-                target_real,
+            coeff, *_ = np.linalg.lstsq(
+                basis,
+                bracket_vector,
                 rcond=None,
             )
 
-            approximation = real_basis @ coefficients
-
             residual = float(
                 np.linalg.norm(
-                    approximation - target_real
+                    basis @ coeff - bracket_vector
                 )
             )
 
@@ -459,38 +373,30 @@ def lie_closure_audit(
 
             relative_residual = residual / scale
 
-            residuals.append(
-                {
-                    "pair": [i, j],
-                    "relative_residual": relative_residual,
-                    "in_span_within_tolerance": (
-                        relative_residual <= tolerance
-                    ),
-                }
-            )
+            residuals.append({
+                "pair": [i, j],
+                "relative_residual": relative_residual,
+                "in_span_within_tolerance": (
+                    residual <= tolerance * scale
+                ),
+            })
 
     return {
         "tested_pairs": len(residuals),
         "closed_within_tolerance": all(
-            item["in_span_within_tolerance"]
-            for item in residuals
+            x["in_span_within_tolerance"]
+            for x in residuals
         ),
-        "tolerance": tolerance,
-        "coefficient_field": "real",
+        "tolerance": float(tolerance),
         "pair_residuals": residuals,
     }
 
-
-# ---------------------------------------------------------------------------
-# Reference state and family validation
-# ---------------------------------------------------------------------------
 
 def reference_state(
     dimension: int,
     seed: int = 20261215,
 ) -> Array:
     """Deterministic generic normalized complex reference state."""
-
     if (
         not isinstance(dimension, (int, np.integer))
         or isinstance(dimension, (bool, np.bool_))
@@ -512,10 +418,9 @@ def _validate_family(
     generators: Iterable[Array],
     psi0: Array,
 ) -> tuple[tuple[Array, ...], Array]:
-
     ops = tuple(
-        _square_matrix(value, f"generator[{i}]")
-        for i, value in enumerate(generators)
+        _square_matrix(x, f"generator[{i}]")
+        for i, x in enumerate(generators)
     )
 
     if not ops:
@@ -523,16 +428,15 @@ def _validate_family(
 
     n = ops[0].shape[0]
 
-    if any(matrix.shape != (n, n) for matrix in ops):
-        raise ValueError("all generators must have the same shape")
+    if any(x.shape != (n, n) for x in ops):
+        raise ValueError(
+            "all generators must have the same shape"
+        )
 
-    for i, matrix in enumerate(ops):
-        _assert_hermitian(matrix, f"generator[{i}]")
+    for i, x in enumerate(ops):
+        _assert_hermitian(x, f"generator[{i}]")
 
-    try:
-        psi = np.asarray(psi0, dtype=np.complex128)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("psi0 must be a numeric vector") from exc
+    psi = np.asarray(psi0, dtype=np.complex128)
 
     if psi.shape != (n,) or not np.all(np.isfinite(psi)):
         raise ValueError(
@@ -547,50 +451,30 @@ def _validate_family(
     return ops, psi / norm
 
 
-# ---------------------------------------------------------------------------
-# Ordered unitary evolution
-# ---------------------------------------------------------------------------
-
 def unitary(
     q: Array,
     generators: Iterable[Array],
 ) -> Array:
     """Ordered product U(q)=exp(-iq_1 A_1)...exp(-iq_m A_m)."""
-
     ops = tuple(generators)
 
     if not ops:
         raise ValueError("at least one generator is required")
 
     qv = _finite_coordinates(q, len(ops))
+    n = _square_matrix(ops[0], "generator[0]").shape[0]
 
-    n = _square_matrix(
-        ops[0],
-        "generator[0]",
-    ).shape[0]
+    result = np.eye(n, dtype=np.complex128)
 
-    result = np.eye(
-        n,
-        dtype=np.complex128,
-    )
+    for index, (coordinate, generator) in enumerate(zip(qv, ops)):
+        a = _square_matrix(generator, f"generator[{index}]")
 
-    for index, (coordinate, generator) in enumerate(
-        zip(qv, ops)
-    ):
-        matrix = _square_matrix(
-            generator,
-            f"generator[{index}]",
-        )
-
-        if matrix.shape != (n, n):
+        if a.shape != (n, n):
             raise ValueError(
                 "all generators must have the same shape"
             )
 
-        result = result @ hermitian_exponential(
-            matrix,
-            coordinate,
-        )
+        result = result @ hermitian_exponential(a, coordinate)
 
     return result
 
@@ -602,23 +486,11 @@ def state(
     *,
     norm_tol: float = 1e-9,
 ) -> Array:
-    """Evolve a normalized ray and check numerical norm preservation."""
-
-    norm_tol = _validate_nonnegative_finite_tolerance(
-        norm_tol,
-        "norm_tol",
-    )
-
-    ops, psi = _validate_family(
-        generators,
-        psi0,
-    )
+    """Evolve a normalized ray; raise rather than conceal material norm drift."""
+    ops, psi = _validate_family(generators, psi0)
 
     result = unitary(q, ops) @ psi
-
-    drift = abs(
-        float(np.linalg.norm(result)) - 1.0
-    )
+    drift = abs(float(np.linalg.norm(result)) - 1.0)
 
     if drift > norm_tol:
         raise ArithmeticError(
@@ -628,82 +500,53 @@ def state(
     return result
 
 
-# ---------------------------------------------------------------------------
-# Right- and left-trivialized generators
-# ---------------------------------------------------------------------------
-
 def right_generators(
     q: Array,
     generators: Iterable[Array],
 ) -> tuple[Array, ...]:
-    """Exact B_a(q)=i U(q)^† dU(q)/dq_a.
+    """Exact B_a(q)=i U(q)^† dU(q)/dq_a for the ordered product.
 
-    For U=E_1 E_2 ... E_m:
-
-        B_a = T_a^† A_a T_a
-
-    where:
-
-        T_a = E_{a+1} ... E_m
-
+    B_a=T_a^† A_a T_a, where T_a=E_{a+1}...E_{m-1};
+    the own factor E_a commutes with A_a and cancels.
     Each B_a acts on the initial state psi_0.
     """
-
     ops = tuple(generators)
 
     if not ops:
         raise ValueError("at least one generator is required")
 
     qv = _finite_coordinates(q, len(ops))
-
-    n = _square_matrix(
-        ops[0],
-        "generator[0]",
-    ).shape[0]
+    n = _square_matrix(ops[0], "generator[0]").shape[0]
 
     checked = []
 
     for i, op in enumerate(ops):
-        matrix = _square_matrix(
-            op,
-            f"generator[{i}]",
-        )
+        a = _square_matrix(op, f"generator[{i}]")
 
-        if matrix.shape != (n, n):
+        if a.shape != (n, n):
             raise ValueError(
                 "all generators must have the same shape"
             )
 
-        _assert_hermitian(
-            matrix,
-            f"generator[{i}]",
-        )
+        _assert_hermitian(a, f"generator[{i}]")
+        checked.append(a)
 
-        checked.append(matrix)
-
-    tails = [
+    tails: list[Array] = [
         np.eye(n, dtype=np.complex128)
         for _ in checked
     ]
 
-    tail = np.eye(
-        n,
-        dtype=np.complex128,
-    )
+    tail = np.eye(n, dtype=np.complex128)
 
-    for index in range(len(checked) - 1, -1, -1):
-        tails[index] = tail.copy()
-
-        factor = hermitian_exponential(
-            checked[index],
-            qv[index],
+    for a in range(len(checked) - 1, -1, -1):
+        tails[a] = tail.copy()
+        tail = (
+            hermitian_exponential(checked[a], qv[a]) @ tail
         )
 
-        tail = factor @ tail
-
     return tuple(
-        tail_matrix.conj().T @ op @ tail_matrix
-        for op, tail_matrix in zip(checked, tails)
+        t.conj().T @ op @ t
+        for op, t in zip(checked, tails)
     )
 
 
@@ -711,88 +554,57 @@ def left_generators(
     q: Array,
     generators: Iterable[Array],
 ) -> tuple[Array, ...]:
-    """Return C_a=U B_a U^† acting on the evolved state."""
-
+    """Left-frame generators C_a=U B_a U^†."""
     ops = tuple(generators)
-
     u = unitary(q, ops)
-    bs = right_generators(q, ops)
 
     return tuple(
         u @ b @ u.conj().T
-        for b in bs
+        for b in right_generators(q, ops)
     )
 
-
-# ---------------------------------------------------------------------------
-# Exact state derivatives
-# ---------------------------------------------------------------------------
 
 def state_derivatives(
     q: Array,
     generators: Iterable[Array],
     psi0: Array,
-) -> tuple[Array, ...]:
-    """Exact partial derivatives d(U psi0)/dq_a=-i U B_a psi0."""
-
-    ops, psi = _validate_family(
-        generators,
-        psi0,
-    )
-
+) -> Array:
+    """Exact coordinate derivatives of U(q) psi0."""
+    ops, psi = _validate_family(generators, psi0)
     u = unitary(q, ops)
     bs = right_generators(q, ops)
 
-    return tuple(
-        -1j * (u @ b @ psi)
-        for b in bs
+    return np.stack(
+        [-1j * u @ b @ psi for b in bs],
+        axis=0,
     )
 
-
-# ---------------------------------------------------------------------------
-# Fubini–Study metric
-# ---------------------------------------------------------------------------
 
 def fubini_study_metric(
     q: Array,
     generators: Iterable[Array],
     psi0: Array,
 ) -> Array:
-    """Pullback FS metric using right-trivialized tangent generators.
-
-    phi_a = -i U (B_a - <psi0|B_a|psi0>) psi0
-
-    g_ab = Re <phi_a|phi_b>
-
-    Convention: no additional factor 4.
-    """
-
-    ops, psi = _validate_family(
-        generators,
-        psi0,
-    )
+    """Induced Fubini–Study metric from horizontal state derivatives."""
+    ops, psi = _validate_family(generators, psi0)
 
     u = unitary(q, ops)
     bs = right_generators(q, ops)
 
-    bpsi = np.stack(
-        [b @ psi for b in bs],
-        axis=0,
-    )
+    horizontal = []
 
-    mean = bpsi @ psi.conj()
+    for b in bs:
+        expectation = np.vdot(psi, b @ psi)
+        centered = b - expectation * np.eye(
+            b.shape[0],
+            dtype=np.complex128,
+        )
+        horizontal.append(-1j * u @ centered @ psi)
 
-    centered = (
-        bpsi
-        - mean[:, None] * psi[None, :]
-    )
-
-    tangents = -1j * (u @ centered.T).T
-
-    gram = tangents @ tangents.conj().T
+    tangents = np.stack(horizontal, axis=1)
+    gram = tangents.conj().T @ tangents
 
     metric = np.real(gram)
-
     return 0.5 * (metric + metric.T)
 
 
@@ -801,64 +613,24 @@ def fubini_study_metric_left(
     generators: Iterable[Array],
     psi0: Array,
 ) -> Array:
-    """Equivalent pullback metric using left generators on psi(q)."""
-
-    ops, psi = _validate_family(
-        generators,
-        psi0,
-    )
-
+    """Equivalent Fubini–Study metric using the left frame."""
+    ops, psi = _validate_family(generators, psi0)
     u = unitary(q, ops)
-    psi_q = u @ psi
-
     cs = left_generators(q, ops)
+    phi = u @ psi
 
-    cpsi = np.stack(
-        [c @ psi_q for c in cs],
-        axis=0,
-    )
+    horizontal = []
 
-    mean = cpsi @ psi_q.conj()
+    for c in cs:
+        expectation = np.vdot(phi, c @ phi)
+        centered = c - expectation * np.eye(
+            c.shape[0],
+            dtype=np.complex128,
+        )
+        horizontal.append(-1j * centered @ phi)
 
-    centered = (
-        cpsi
-        - mean[:, None] * psi_q[None, :]
-    )
-
-    tangents = -1j * centered
-
-    gram = tangents @ tangents.conj().T
+    tangents = np.stack(horizontal, axis=1)
+    gram = tangents.conj().T @ tangents
 
     metric = np.real(gram)
-
     return 0.5 * (metric + metric.T)
-
-
-# ---------------------------------------------------------------------------
-# V7.4 data import
-# ---------------------------------------------------------------------------
-
-def load_v74_npz(
-    path: str,
-) -> tuple[Array, Array, Array]:
-    """Load explicitly exported R,G,H arrays.
-
-    This function does not execute or edit the V7.4 master.
-    """
-
-    with np.load(
-        path,
-        allow_pickle=False,
-    ) as data:
-
-        missing = {"R", "G", "H"}.difference(data.files)
-
-        if missing:
-            raise ValueError(
-                f"NPZ is missing required arrays: {sorted(missing)}"
-            )
-
-        return tuple(
-            np.asarray(data[key])
-            for key in ("R", "G", "H")
-        )  # type: ignore[return-value]
