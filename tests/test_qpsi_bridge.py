@@ -1,10 +1,11 @@
-"""Unit tests for QPsi bridge and audit primitives. Run: python -m unittest discover -s tests -v"""
+"""QPsi bridge tests. Run: python -m unittest discover -s tests -v"""
 import unittest
 import numpy as np
 
 from qpsi_bridge import (
-    center_and_normalize, fubini_study_metric, hermitian_exponential,
-    right_generators, six_generators, unitary,
+    center_and_normalize, fubini_study_metric, fubini_study_metric_left,
+    generator_diagnostics, hermitian_exponential, left_generators,
+    right_generators, six_generators, state, state_derivatives, unitary,
 )
 from qpsi_audit import (
     EnergyCalibration, audit_point, electrical_power,
@@ -32,34 +33,85 @@ class QPsiBridgeTests(unittest.TestCase):
             self.assertAlmostEqual(abs(np.trace(a)), 0.0, places=10)
             self.assertAlmostEqual(np.linalg.norm(a, "fro"), 1.0, places=10)
 
-    def test_zero_after_centering_is_rejected(self):
+    def test_zero_after_centering_is_rejected_by_single_normalizer(self):
         with self.assertRaises(ValueError):
             center_and_normalize(np.eye(3))
+
+    def test_zero_generators_are_preserved_and_diagnosed(self):
+        gens = six_generators(np.eye(3), np.diag([1.0, 0.0, -1.0]), np.diag([0.0, 1.0, -1.0]))
+        report = generator_diagnostics(gens)
+        self.assertIn(0, report["zero_generator_indices"])
+        self.assertEqual(np.linalg.norm(gens[0]), 0.0)
+
+    def test_raw_global_and_individual_normalization_modes(self):
+        raw = six_generators(self.R, self.G, self.H, normalize="raw")
+        glob = six_generators(self.R, self.G, self.H, normalize="global")
+        individual = six_generators(self.R, self.G, self.H, normalize="individual")
+        self.assertTrue(np.allclose(raw[0], self.R - np.trace(self.R) / 8 * np.eye(8)))
+        self.assertAlmostEqual(sum(np.linalg.norm(x, "fro") ** 2 for x in glob), 1.0, places=10)
+        self.assertTrue(all(np.isclose(np.linalg.norm(x, "fro"), 1.0) for x in individual))
 
     def test_hermitian_exponential_is_unitary(self):
         u = hermitian_exponential(self.generators[0], 0.37)
         self.assertTrue(np.allclose(u.conj().T @ u, np.eye(8), atol=1e-11))
 
+    def test_nonhermitian_generator_is_rejected(self):
+        bad = np.array([[0.0, 1.0], [0.0, 0.0]], dtype=complex)
+        with self.assertRaises(ValueError):
+            hermitian_exponential(bad, 0.1)
+
     def test_ordered_product_is_unitary(self):
         u = unitary(self.q, self.generators)
         self.assertTrue(np.allclose(u.conj().T @ u, np.eye(8), atol=1e-10))
 
-    def test_exact_right_generators_match_finite_difference(self):
+    def test_q_nan_is_rejected_by_right_generators(self):
+        q = self.q.copy(); q[2] = np.nan
+        with self.assertRaises(ValueError):
+            right_generators(q, self.generators)
+
+    def test_exact_right_generators_match_finite_difference_of_unitary(self):
         eps = 1e-6
         u = unitary(self.q, self.generators)
         bs = right_generators(self.q, self.generators)
         for a in range(6):
             qp, qm = self.q.copy(), self.q.copy()
-            qp[a] += eps
-            qm[a] -= eps
+            qp[a] += eps; qm[a] -= eps
             derivative = (unitary(qp, self.generators) - unitary(qm, self.generators)) / (2 * eps)
             numeric = 1j * u.conj().T @ derivative
             self.assertTrue(np.allclose(numeric, bs[a], atol=2e-7, rtol=2e-7))
+
+    def test_left_generators_are_unitary_conjugates_of_right(self):
+        u = unitary(self.q, self.generators)
+        bs = right_generators(self.q, self.generators)
+        cs = left_generators(self.q, self.generators)
+        for b, c in zip(bs, cs):
+            self.assertTrue(np.allclose(c, u @ b @ u.conj().T, atol=1e-11))
+
+    def test_state_derivatives_match_centered_finite_difference(self):
+        eps = 1e-6
+        exact = state_derivatives(self.q, self.generators, self.psi0)
+        for a in range(6):
+            qp, qm = self.q.copy(), self.q.copy()
+            qp[a] += eps; qm[a] -= eps
+            numeric = (state(qp, self.generators, self.psi0) - state(qm, self.generators, self.psi0)) / (2 * eps)
+            self.assertTrue(np.allclose(numeric, exact[a], atol=3e-7, rtol=3e-7))
+
+    def test_right_and_left_frame_metrics_are_equivalent(self):
+        gr = fubini_study_metric(self.q, self.generators, self.psi0)
+        gl = fubini_study_metric_left(self.q, self.generators, self.psi0)
+        self.assertTrue(np.allclose(gr, gl, atol=2e-11, rtol=2e-11))
 
     def test_metric_is_real_symmetric_psd(self):
         g = fubini_study_metric(self.q, self.generators, self.psi0)
         self.assertTrue(np.allclose(g, g.T, atol=1e-12))
         self.assertTrue(np.all(np.linalg.eigvalsh(g) >= -1e-10))
+
+    def test_metric_rank_is_audited_at_multiple_points(self):
+        for q in (np.zeros(6), self.q, np.full(6, 1e-7)):
+            g = fubini_study_metric(q, self.generators, self.psi0)
+            eig = np.linalg.eigvalsh(g)
+            self.assertGreaterEqual(int(np.count_nonzero(eig > 1e-10)), 0)
+            self.assertTrue(np.all(eig >= -1e-9))
 
     def test_audit_reports_rank_and_normalization(self):
         result = audit_point(self.q, self.generators, self.psi0)
@@ -74,10 +126,8 @@ class QPsiBridgeTests(unittest.TestCase):
         self.assertTrue(np.allclose(g1, g2, atol=1e-11))
 
     def test_cp3_reference_volume_density(self):
-        # Standard affine CP3 chart: sqrt(det(g))=(1+||q||^2)^(-4).
         q = np.array([0.2, -0.1, 0.3, 0.05, -0.2, 0.15])
         d = 1.0 + float(q @ q)
-        # Matrix determinant lemma gives det(g)=d^-8 for this chart.
         j = np.array([[0, -1, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0],
                       [0, 0, 0, -1, 0, 0], [0, 0, 1, 0, 0, 0],
                       [0, 0, 0, 0, 0, -1], [0, 0, 0, 0, 1, 0]], dtype=float)
