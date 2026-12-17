@@ -1,3 +1,4 @@
+
 """Numerical and dimensional audits for the independent QPsi bridge.
 
 This module audits:
@@ -14,6 +15,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 import json
+import os
+import stat
+import tempfile
 
 import numpy as np
 
@@ -90,7 +94,7 @@ def _volume_density_from_eigenvalues(
     *,
     psd_atol: float,
 ) -> float | None:
-    """Compute sqrt(det(g)) after an explicit PSD check.
+    """Compute sqrt(det(g) after an explicit PSD check.
 
     Small negative eigenvalues within the declared PSD tolerance are
     treated as numerical zero. Materially negative eigenvalues invalidate
@@ -132,7 +136,8 @@ def _volume_density_from_eigenvalues(
         )
 
     try:
-        density = float(np.exp(log_density))
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            density = float(np.exp(log_density))
     except (OverflowError, FloatingPointError) as exc:
         raise ArithmeticError(
             "geometric volume density overflow"
@@ -351,6 +356,9 @@ def integrate_geometric_volume(
 
     seed = int(seed)
 
+    if seed < 0:
+        raise ValueError("seed must be non-negative")
+
     ops = tuple(generators)
 
     if not ops:
@@ -366,7 +374,8 @@ def integrate_geometric_volume(
             "lower and upper must have one coordinate per generator"
         )
 
-    widths = upper - lower
+    with np.errstate(over="ignore", invalid="ignore"):
+        widths = upper - lower
 
     if not np.all(np.isfinite(widths)):
         raise ValueError(
@@ -378,7 +387,8 @@ def integrate_geometric_volume(
             "upper must be strictly greater than lower in every coordinate"
         )
 
-    box_volume = float(np.prod(widths, dtype=np.float64))
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        box_volume = float(np.prod(widths, dtype=np.float64))
 
     if not np.isfinite(box_volume) or box_volume <= 0:
         raise ArithmeticError(
@@ -429,23 +439,26 @@ def integrate_geometric_volume(
             "non-finite values encountered during volume integration"
         )
 
-    mean_density = float(np.mean(densities))
+    with np.errstate(over="ignore", invalid="ignore"):
+        mean_density = float(np.mean(densities))
 
-    standard_error_density = float(
-        np.std(
-            densities,
-            ddof=1,
-        ) / np.sqrt(samples)
-    )
+        standard_error_density = float(
+            np.std(
+                densities,
+                ddof=1,
+            ) / np.sqrt(samples)
+        )
 
-    volume_estimate = mean_density * box_volume
+        volume_estimate = mean_density * box_volume
 
-    standard_error = (
-        standard_error_density * box_volume
-    )
+        standard_error = (
+            standard_error_density * box_volume
+        )
 
     if (
-        not np.isfinite(volume_estimate)
+        not np.isfinite(mean_density)
+        or not np.isfinite(standard_error_density)
+        or not np.isfinite(volume_estimate)
         or not np.isfinite(standard_error)
     ):
         raise ArithmeticError(
@@ -508,10 +521,11 @@ def integrate_energy_density(
         "geometric_volume_estimate",
     )
 
-    energy = (
-        volume
-        * calibration.joules_per_geometric_volume
-    )
+    with np.errstate(over="ignore", invalid="ignore"):
+        energy = (
+            volume
+            * calibration.joules_per_geometric_volume
+        )
 
     if not np.isfinite(energy):
         raise ArithmeticError(
@@ -599,7 +613,8 @@ def integrate_power(
             "power and time must be matching arrays of length >= 2"
         )
 
-    time_steps = np.diff(time)
+    with np.errstate(over="ignore", invalid="ignore"):
+        time_steps = np.diff(time)
 
     if not np.all(np.isfinite(time_steps)):
         raise ValueError(
@@ -611,10 +626,11 @@ def integrate_power(
             "time must be strictly increasing"
         )
 
-    if hasattr(np, "trapezoid"):
-        result = np.trapezoid(power, time)
-    else:
-        result = np.trapz(power, time)
+    with np.errstate(over="ignore", invalid="ignore"):
+        if hasattr(np, "trapezoid"):
+            result = np.trapezoid(power, time)
+        else:
+            result = np.trapz(power, time)
 
     result = float(result)
 
@@ -634,7 +650,17 @@ def write_json_report(
     path: str,
     payload: dict,
 ) -> None:
-    """Write a strict JSON report; NaN and Infinity are rejected."""
+    """Atomically write a strict JSON report.
+
+    Serialization is completed before the destination is touched.
+    The serialized report is written to a temporary file in the same
+    directory and then installed with os.replace(), which is atomic
+    on the same filesystem.
+
+    Existing destination permissions are preserved. If serialization
+    or temporary-file writing fails, the existing destination remains
+    unchanged.
+    """
 
     if not isinstance(path, str) or not path.strip():
         raise ValueError("path must be a nonempty string")
@@ -642,22 +668,86 @@ def write_json_report(
     if not isinstance(payload, dict):
         raise ValueError("payload must be a dictionary")
 
+    # Stage 1: serialize completely in memory. This rejects unsupported
+    # objects, NaN and Infinity before the destination can be modified.
     try:
-        with open(
-            path,
-            "w",
-            encoding="utf-8",
-        ) as handle:
-            json.dump(
-                payload,
-                handle,
-                indent=2,
-                ensure_ascii=False,
-                allow_nan=False,
-            )
-            handle.write("\n")
-
-    except (TypeError, ValueError, OverflowError) as exc:
+        serialized = json.dumps(
+            payload,
+            indent=2,
+            ensure_ascii=False,
+            allow_nan=False,
+        ) + "\n"
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError(
             f"JSON report could not be serialized: {exc}"
         ) from exc
+
+    target_path = os.path.abspath(path)
+    target_directory = os.path.dirname(target_path)
+    target_name = os.path.basename(target_path)
+
+    if not target_name:
+        raise ValueError("path must identify a file")
+
+    # Preserve the permission bits of an existing regular destination.
+    # A missing destination retains the secure permissions of mkstemp.
+    existing_mode = None
+
+    try:
+        existing_stat = os.stat(target_path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise
+    else:
+        if stat.S_ISREG(existing_stat.st_mode):
+            existing_mode = stat.S_IMODE(existing_stat.st_mode)
+
+    temporary_path = None
+    file_descriptor = None
+
+    try:
+        # Stage 2: create the temporary file in the destination directory.
+        # This ensures os.replace() does not cross filesystem boundaries.
+        file_descriptor, temporary_path = tempfile.mkstemp(
+            prefix=f".{target_name}.",
+            suffix=".tmp",
+            dir=target_directory,
+            text=True,
+        )
+
+        with os.fdopen(
+            file_descriptor,
+            "w",
+            encoding="utf-8",
+            newline="\n",
+        ) as handle:
+            file_descriptor = None
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        if existing_mode is not None:
+            os.chmod(temporary_path, existing_mode)
+
+        # Stage 3: atomically replace the destination.
+        os.replace(temporary_path, target_path)
+        temporary_path = None
+
+    except OSError:
+        raise
+
+    finally:
+        if file_descriptor is not None:
+            try:
+                os.close(file_descriptor)
+            except OSError:
+                pass
+
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
