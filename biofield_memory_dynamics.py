@@ -24,10 +24,6 @@ from biofield_temporal_stability_audit import (
 # BIOFIELD MODEL — DYNAMIQUE DE MÉMOIRE DES COUPLAGES
 # ============================================================
 #
-# Objectif :
-# Tester une dynamique synthétique dans laquelle les relations
-# entre strates conservent une trace des configurations passées.
-#
 # C(t) = C_persistant + C_courant(t) + w M(t)
 #
 # M(t+1) = (1-gamma) M(t) + gamma C_courant(t)
@@ -35,8 +31,7 @@ from biofield_temporal_stability_audit import (
 # gamma : vitesse d'intégration de la mémoire.
 # w     : contribution de la mémoire à la géométrie.
 #
-# Les couplages et la mémoire sont synthétiques.
-# Les volumes sont adimensionnels et normalisés.
+# Couplages synthétiques, volumes adimensionnels.
 # Aucune donnée cérébrale n'est utilisée.
 # ============================================================
 
@@ -69,10 +64,7 @@ def validate_memory_parameters(
     if not np.isfinite(gamma) or not 0.0 <= gamma <= 1.0:
         raise ValueError("gamma doit être compris entre 0 et 1.")
 
-    if (
-        not np.isfinite(memory_weight)
-        or memory_weight < 0.0
-    ):
+    if not np.isfinite(memory_weight) or memory_weight < 0.0:
         raise ValueError("memory_weight doit être positif ou nul.")
 
 
@@ -82,10 +74,14 @@ def update_memory(
     gamma: float,
 ) -> np.ndarray:
 
+    memory = np.asarray(memory, dtype=np.float64)
+    current_input = np.asarray(current_input, dtype=np.float64)
+
+    if memory.ndim != 2 or memory.shape[0] != memory.shape[1]:
+        raise ValueError("La mémoire doit être une matrice carrée.")
+
     if memory.shape != current_input.shape:
-        raise ValueError(
-            "Les matrices de mémoire doivent avoir la même forme."
-        )
+        raise ValueError("Les matrices de mémoire doivent avoir la même forme.")
 
     if not np.all(np.isfinite(memory)):
         raise ValueError("La mémoire contient des valeurs non finies.")
@@ -96,10 +92,7 @@ def update_memory(
     if not np.isfinite(gamma) or not 0.0 <= gamma <= 1.0:
         raise ValueError("gamma doit être compris entre 0 et 1.")
 
-    updated = (
-        (1.0 - gamma) * memory
-        + gamma * current_input
-    )
+    updated = (1.0 - gamma) * memory + gamma * current_input
 
     return 0.5 * (updated + updated.T)
 
@@ -142,30 +135,31 @@ def simulate_scenario(
 
     validate_memory_parameters(gamma, memory_weight)
 
-    if not current_scales:
+    if len(current_scales) == 0:
         raise ValueError("Le scénario doit contenir au moins un pas.")
 
     if not np.all(np.isfinite(current_scales)):
         raise ValueError("Échelles temporelles non finies.")
 
     if any(scale < 0.0 for scale in current_scales):
-        raise ValueError("Les échelles doivent être positives.")
+        raise ValueError("Les échelles doivent être positives ou nulles.")
 
-    if persistent.shape != adaptive.shape:
-        raise ValueError(
-            "Matrices persistante et adaptative incompatibles."
-        )
+    persistent = np.asarray(persistent, dtype=np.float64)
+    adaptive = np.asarray(adaptive, dtype=np.float64)
 
     expected_shape = (len(layers), len(layers))
 
     if persistent.shape != expected_shape:
-        raise ValueError("Dimensions des matrices incompatibles.")
+        raise ValueError("Dimensions de la matrice persistante incompatibles.")
+
+    if adaptive.shape != expected_shape:
+        raise ValueError("Dimensions de la matrice adaptative incompatibles.")
 
     if not np.all(np.isfinite(persistent)):
-        raise ValueError("Matrice persistante non finie.")
+        raise ValueError("La matrice persistante contient des valeurs non finies.")
 
     if not np.all(np.isfinite(adaptive)):
-        raise ValueError("Matrice adaptative non finie.")
+        raise ValueError("La matrice adaptative contient des valeurs non finies.")
 
     if not np.allclose(persistent, persistent.T):
         raise ValueError("La matrice persistante doit être symétrique.")
@@ -204,7 +198,8 @@ def simulate_scenario(
             )
         )
 
-        # Mise à jour après l'évaluation de l'état courant.
+        # La mémoire est mise à jour après l'évaluation
+        # de l'état courant. Elle intervient donc au pas suivant.
         memory = update_memory(
             memory,
             current_input,
@@ -229,7 +224,7 @@ def run_memory_audit(
 
     uncoupled_logdet = _uncoupled_log_determinant(layers)
 
-    # Appel sans argument : signature du module de couplage.
+    # Correction : cette fonction ne prend aucun argument.
     persistent = _default_coupling_matrix()
 
     adaptive = build_topology(
@@ -272,11 +267,13 @@ def compare_same_present_different_histories(
 
     final_values = {}
 
-    for scenario in (
+    scenarios = (
         "sans_exposition",
         "exposition_repetee_puis_retrait",
         "exposition_breve_puis_retrait",
-    ):
+    )
+
+    for scenario in scenarios:
 
         candidates = [
             record
@@ -293,9 +290,7 @@ def compare_same_present_different_histories(
         if last.current_scale != 0.0:
             final_values[scenario] = None
         else:
-            final_values[scenario] = (
-                last.evaluation.volume_ratio
-            )
+            final_values[scenario] = last.evaluation.volume_ratio
 
     return final_values
 
@@ -388,9 +383,13 @@ class TestMemoryDynamics(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+
         cls.layers = _build_layers()
         cls.logdet = _uncoupled_log_determinant(cls.layers)
+
+        # Correction : aucun argument pour cette fonction.
         cls.persistent = _default_coupling_matrix()
+
         cls.adaptive = build_topology(
             len(cls.layers),
             "star",
@@ -398,52 +397,66 @@ class TestMemoryDynamics(unittest.TestCase):
         )
 
     def test_zero_input_keeps_zero_memory(self):
+
         memory = np.zeros((3, 3))
+
         updated = update_memory(
             memory,
             np.zeros((3, 3)),
             0.35,
         )
+
         self.assertTrue(np.allclose(updated, 0.0))
 
     def test_memory_update_is_symmetric(self):
+
         current = np.array([
             [0.0, 0.2],
             [0.2, 0.0],
         ])
+
         updated = update_memory(
             np.zeros((2, 2)),
             current,
             0.35,
         )
+
         self.assertTrue(np.allclose(updated, updated.T))
 
     def test_gamma_zero_freezes_memory(self):
+
         memory = np.array([
             [0.0, 0.2],
             [0.2, 0.0],
         ])
+
         updated = update_memory(
             memory,
             np.zeros((2, 2)),
             0.0,
         )
+
         self.assertTrue(np.allclose(updated, memory))
 
     def test_gamma_one_replaces_memory(self):
+
         memory = np.zeros((2, 2))
+
         current = np.array([
             [0.0, 0.3],
             [0.3, 0.0],
         ])
+
         updated = update_memory(
             memory,
             current,
             1.0,
         )
+
         self.assertTrue(np.allclose(updated, current))
 
     def test_repeated_exposure_accumulates_memory(self):
+
         records = simulate_scenario(
             "test",
             (1.0, 1.0, 1.0, 1.0),
@@ -453,7 +466,11 @@ class TestMemoryDynamics(unittest.TestCase):
             self.logdet,
             gamma=0.35,
         )
-        norms = [record.memory_norm for record in records]
+
+        norms = [
+            record.memory_norm
+            for record in records
+        ]
 
         self.assertTrue(
             all(
@@ -463,6 +480,7 @@ class TestMemoryDynamics(unittest.TestCase):
         )
 
     def test_memory_persists_after_withdrawal(self):
+
         records = simulate_scenario(
             "test",
             (1.0, 1.0, 0.0, 0.0),
@@ -471,13 +489,17 @@ class TestMemoryDynamics(unittest.TestCase):
             self.layers,
             self.logdet,
         )
+
         self.assertGreater(records[-1].memory_norm, 0.0)
 
     def test_same_present_can_depend_on_history(self):
+
         audit = run_memory_audit()
+
         values = compare_same_present_different_histories(audit)
 
         self.assertIsNotNone(values["sans_exposition"])
+
         self.assertIsNotNone(
             values["exposition_repetee_puis_retrait"]
         )
@@ -489,6 +511,7 @@ class TestMemoryDynamics(unittest.TestCase):
         )
 
     def test_all_simulated_metrics_are_positive_definite(self):
+
         audit = run_memory_audit()
 
         self.assertTrue(
@@ -499,17 +522,22 @@ class TestMemoryDynamics(unittest.TestCase):
         )
 
     def test_invalid_gamma_is_rejected(self):
+
         with self.assertRaises(ValueError):
             run_memory_audit(gamma=1.5)
 
     def test_invalid_memory_weight_is_rejected(self):
+
         with self.assertRaises(ValueError):
             run_memory_audit(memory_weight=-0.1)
 
 
 if __name__ == "__main__":
+
     print_memory_report()
+
     print("\nTESTS UNITAIRES")
+
     unittest.main(
         argv=["biofield_memory_dynamics"],
         exit=False,
