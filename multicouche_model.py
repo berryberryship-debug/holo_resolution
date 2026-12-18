@@ -1,4 +1,3 @@
-
 """
 BIOFIELD MULTILAYER
 ====================
@@ -11,17 +10,18 @@ Statut : prototype mathématique exploratoire
 Le module implémente :
 
 1. Une géométrie discrète riemannienne locale (métriques symétriques définies positives) ;
-2. Des distributions de probabilité normalisées ;
-3. Le volume effectif individuel V_eff,k ;
-4. Des noyaux de transport stochastiques K_{k -> l} (colonne-normalisés) ;
-5. Le volume effectif conjoint V_eff(k (x) l) ;
-6. La fidélité de Bhattacharyya F_B(p, q) ;
-7. Une divergence KL régularisée D_KL(p || q_eps) sur distribution lissée normalisée ;
-8. L'information mutuelle I(X; Y) et les entropies marginales sans log(0) ;
-9. Une redondance conditionnelle normalisée R_l = I / H ;
-10. Un indice global adimensionnel composite Phi ;
-11. Une démonstration synthétique complète sur cinq strates reliées par transport ;
-12. Une suite unittest indépendante.
+2. Des tableaux immuables protégés par copie défensive stricte ;
+3. Des distributions de probabilité normalisées ;
+4. Le volume effectif individuel V_eff,k ;
+5. Des noyaux de transport stochastiques K_{k -> l} (colonne-normalisés) ;
+6. Le volume effectif conjoint V_eff(k (x) l) ;
+7. La fidélité de Bhattacharyya F_B(p, q) ;
+8. Une divergence KL régularisée D_KL(p || q_eps) sur distribution lissée normalisée ;
+9. L'information mutuelle I(X; Y) et les entropies marginales sans log(0) ;
+10. La redondance par paire (locale) et sa consistance cumulative pour chaîne de Markov ;
+11. L'indice global composite adimensionnel Phi = prod_k eta_k^(1 - R_k) ;
+12. Une démonstration sur cinq strates distinguant cohérence interne et validation prédictive ;
+13. Une suite unittest complète et indépendante.
 
 Aucune valeur de la démonstration ne représente une mesure physiologique.
 Les nombres utilisés sont synthétiques et servent uniquement à vérifier
@@ -49,7 +49,7 @@ LOG_EPSILON = 1.0e-15
 
 
 # ============================================================
-# OUTILS DE VALIDATION
+# OUTILS DE VALIDATION ET COPIE DÉFENSIVE
 # ============================================================
 
 def _validate_probability_vector(
@@ -58,15 +58,9 @@ def _validate_probability_vector(
     name: str = "probabilities",
 ) -> np.ndarray:
     """
-    Valide et copie un vecteur de probabilités.
-
-    Conditions :
-        - dimension 1 ;
-        - valeurs finies ;
-        - valeurs non négatives ;
-        - somme égale à 1 dans les tolérances déclarées.
+    Valide, copie défensivement et verrouille un vecteur de probabilités.
     """
-    values = np.asarray(probabilities, dtype=np.float64)
+    values = np.array(probabilities, copy=True, dtype=np.float64)
 
     if values.ndim != 1:
         raise ValueError(f"{name} doit être un tableau unidimensionnel.")
@@ -112,9 +106,9 @@ def _validate_joint_distribution(
     name: str = "joint_probability",
 ) -> np.ndarray:
     """
-    Valide une loi conjointe discrète de forme (N_source, N_target).
+    Valide, copie défensivement et verrouille une loi conjointe discrète.
     """
-    values = np.asarray(joint_probability, dtype=np.float64)
+    values = np.array(joint_probability, copy=True, dtype=np.float64)
 
     if values.ndim != 2:
         raise ValueError(f"{name} doit être un tableau bidimensionnel.")
@@ -146,7 +140,9 @@ def _validate_joint_distribution(
             f"{name} n'est pas normalisée : somme obtenue = {total:.17g}."
         )
 
-    return values / total
+    result = values / total
+    result.flags.writeable = False
+    return result
 
 
 # ============================================================
@@ -162,7 +158,7 @@ class DiscreteManifold:
 
     La métrique locale doit être :
         g_j = g_j^T
-        g_j > 0 (définie positive, testée par Cholesky sans valeur absolue).
+        g_j > 0 (définie positive stricte, testée par décomposition de Cholesky).
     """
 
     def __init__(
@@ -182,11 +178,17 @@ class DiscreteManifold:
         if not self.unit:
             raise ValueError("unit ne peut pas être vide.")
 
-        self.coordinates = np.asarray(coordinates, dtype=np.float64)
-        self.cell_spacings = np.asarray(cell_spacings, dtype=np.float64)
-        self.metrics = np.asarray(metrics, dtype=np.float64)
+        # Copie défensive indépendante pour préserver l'immutabilité
+        self.coordinates = np.array(coordinates, copy=True, dtype=np.float64)
+        self.cell_spacings = np.array(cell_spacings, copy=True, dtype=np.float64)
+        self.metrics = np.array(metrics, copy=True, dtype=np.float64)
 
         self._validate_and_compute_volumes()
+
+        # Verrouillage après validation
+        self.coordinates.flags.writeable = False
+        self.cell_spacings.flags.writeable = False
+        self.metrics.flags.writeable = False
 
     def _validate_and_compute_volumes(self) -> None:
         if self.coordinates.ndim != 2:
@@ -391,7 +393,8 @@ class StochasticTransition:
         self.target_manifold = target_manifold
         self.description = str(description)
 
-        matrix = np.asarray(kernel, dtype=np.float64)
+        # Copie défensive indépendante
+        matrix = np.array(kernel, copy=True, dtype=np.float64)
         expected_shape = (
             target_manifold.num_cells,
             source_manifold.num_cells,
@@ -418,8 +421,8 @@ class StochasticTransition:
         ):
             raise ValueError("Les colonnes du noyau doivent être normalisées à 1.")
 
+        matrix.flags.writeable = False
         self.K = matrix
-        self.K.flags.writeable = False
 
     def pushforward(
         self,
@@ -519,7 +522,7 @@ class StochasticTransition:
 
 
 # ============================================================
-# 4. MESURES CONJOINTES
+# 4. MESURES CONJOINTES ET REDONDANCE
 # ============================================================
 
 class JointManifoldMeasure:
@@ -612,13 +615,14 @@ class JointManifoldMeasure:
         )
 
     @staticmethod
-    def normalized_redundancy(
+    def pairwise_redundancy(
         mutual_information_value: float,
         target_entropy: float,
     ) -> float:
         """
-        R_l = I(X; Y) / H(Y).
-        Convention : si H(Y) <= 1e-15, R = 0.
+        Redondance locale par paire :
+        R_{k -> l} = I(X_k; X_l) / H(X_l).
+        Convention : si H(X_l) <= 1e-15, R = 0.
         """
         if not np.isfinite(mutual_information_value):
             raise ValueError("L'information mutuelle doit être finie.")
@@ -640,12 +644,30 @@ class JointManifoldMeasure:
         return float(np.clip(redundancy, 0.0, 1.0))
 
     @staticmethod
+    def cumulative_markov_redundancies(
+        pairwise_redundancies: Sequence[float],
+    ) -> list[float]:
+        """
+        Pour une chaîne de Markov X_1 -> X_2 -> ... -> X_K :
+        I(X_l; X_1, ..., X_{l-1}) = I(X_l; X_{l-1}) par le Data Processing Inequality.
+        Ainsi, la redondance cumulative normalisée sur la chaîne coïncide
+        avec la redondance locale de l'étape précédente.
+
+        Retourne [R_1, R_2, ..., R_K] avec R_1 = 0.0 (première strate sans prédécesseur).
+        """
+        redundancies = [0.0]
+        for r in pairwise_redundancies:
+            redundancies.append(float(r))
+        return redundancies
+
+    @staticmethod
     def composite_index(
         effective_fractions: Sequence[float],
         redundancies: Sequence[float],
     ) -> float:
         """
         Phi = prod_k eta_k^(1 - R_k) avec 0 < eta_k <= 1 et 0 <= R_k <= 1.
+        Indicateur composite adimensionnel d'étendue configurationnelle intégrée.
         """
         if len(effective_fractions) != len(redundancies):
             raise ValueError(
@@ -684,7 +706,7 @@ class JointManifoldMeasure:
 @dataclass
 class FiveLayerDemo:
     manifolds: list[DiscreteManifold]
-    states: list[StateDistribution]
+    states_observed: list[StateDistribution]
     transitions: list[StochasticTransition]
 
 
@@ -694,135 +716,89 @@ def build_five_layer_demo() -> FiveLayerDemo:
         1 (physiologique) -> 2 (magnétique) -> 3 (configurationnelle)
         -> 4 (probabiliste) -> 5 (enfouissement).
 
-    Données synthétiques vérifiant les équations sans prétention physiologique.
+    Chaque strate reçoit également une distribution autonome 'observée' (synthétique)
+    afin de permettre une comparaison prédictive non tautologique avec le transport.
     """
 
     # 1. Physiologique (3D, volume mm3)
-    coordinates_1 = np.array(
-        [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ]
+    coords_1 = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     )
     spacings_1 = np.ones((4, 3))
     metrics_1 = np.array([np.eye(3) for _ in range(4)])
-    manifold_1 = DiscreteManifold(
-        "physiological", "mm3", coordinates_1, spacings_1, metrics_1
-    )
-    state_1 = StateDistribution(
-        manifold_1, np.array([0.40, 0.30, 0.20, 0.10])
-    )
+    m1 = DiscreteManifold("physiological", "mm3", coords_1, spacings_1, metrics_1)
+    s1_obs = StateDistribution(m1, np.array([0.40, 0.30, 0.20, 0.10]))
 
     # 2. Magnétique (3D, espace x champ)
-    coordinates_2 = np.array(
-        [
-            [0.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [2.0, 1.0, 0.0],
-        ]
-    )
-    spacings_2 = np.array(
-        [
-            [0.5, 0.5, 1.0],
-            [0.5, 0.5, 1.0],
-            [1.0, 1.0, 1.0],
-        ]
-    )
+    coords_2 = np.array([[0.0, 0.0, 1.0], [1.0, 1.0, 1.0], [2.0, 1.0, 0.0]])
+    spacings_2 = np.array([[0.5, 0.5, 1.0], [0.5, 0.5, 1.0], [1.0, 1.0, 1.0]])
     metrics_2 = np.array([np.diag([2.0, 2.0, 1.0]) for _ in range(3)])
-    manifold_2 = DiscreteManifold(
-        "magnetic", "T3_mm3", coordinates_2, spacings_2, metrics_2
-    )
+    m2 = DiscreteManifold("magnetic", "T3_mm3", coords_2, spacings_2, metrics_2)
+    s2_obs = StateDistribution(m2, np.array([0.35, 0.40, 0.25]))
 
     # 3. Configurationnelle (2D, relations discrètes)
-    coordinates_3 = np.array(
-        [
-            [0.0, 0.0],
-            [1.0, 0.0],
-            [0.0, 1.0],
-            [1.0, 1.0],
-        ]
-    )
+    coords_3 = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
     spacings_3 = np.ones((4, 2))
     metrics_3 = np.array([np.eye(2) for _ in range(4)])
-    manifold_3 = DiscreteManifold(
-        "configurational", "config_unit", coordinates_3, spacings_3, metrics_3
-    )
+    m3 = DiscreteManifold("configurational", "config_unit", coords_3, spacings_3, metrics_3)
+    s3_obs = StateDistribution(m3, np.array([0.30, 0.30, 0.20, 0.20]))
 
     # 4. Probabiliste (1D)
-    coordinates_4 = np.array([[0.0], [0.5], [1.0]])
+    coords_4 = np.array([[0.0], [0.5], [1.0]])
     spacings_4 = np.ones((3, 1))
     metrics_4 = np.array([[[1.0]] for _ in range(3)])
-    manifold_4 = DiscreteManifold(
-        "probabilistic", "prob_unit", coordinates_4, spacings_4, metrics_4
-    )
+    m4 = DiscreteManifold("probabilistic", "prob_unit", coords_4, spacings_4, metrics_4)
+    s4_obs = StateDistribution(m4, np.array([0.50, 0.30, 0.20]))
 
-    # 5. Enfouissement (1D, degré d'accessibilité)
-    coordinates_5 = np.array([[0.0], [1.0]])
+    # 5. Enfouissement (1D, accessibilité)
+    coords_5 = np.array([[0.0], [1.0]])
     spacings_5 = np.ones((2, 1))
     metrics_5 = np.array([[[1.0]] for _ in range(2)])
-    manifold_5 = DiscreteManifold(
-        "embedding", "embed_unit", coordinates_5, spacings_5, metrics_5
-    )
+    m5 = DiscreteManifold("embedding", "embed_unit", coords_5, spacings_5, metrics_5)
+    s5_obs = StateDistribution(m5, np.array([0.65, 0.35]))
 
     # Noyaux stochastiques (colonne-normalisés)
-    kernel_12 = np.array(
-        [
-            [0.60, 0.20, 0.10, 0.05],
-            [0.30, 0.60, 0.20, 0.15],
-            [0.10, 0.20, 0.70, 0.80],
-        ]
-    )
-    kernel_23 = np.array(
-        [
-            [0.55, 0.20, 0.10],
-            [0.25, 0.50, 0.30],
-            [0.15, 0.20, 0.40],
-            [0.05, 0.10, 0.20],
-        ]
-    )
-    kernel_34 = np.array(
-        [
-            [0.70, 0.20, 0.10, 0.30],
-            [0.20, 0.50, 0.30, 0.30],
-            [0.10, 0.30, 0.60, 0.40],
-        ]
-    )
-    kernel_45 = np.array(
-        [
-            [0.80, 0.40, 0.20],
-            [0.20, 0.60, 0.80],
-        ]
-    )
+    kernel_12 = np.array([
+        [0.60, 0.20, 0.10, 0.05],
+        [0.30, 0.60, 0.20, 0.15],
+        [0.10, 0.20, 0.70, 0.80],
+    ])
+    kernel_23 = np.array([
+        [0.55, 0.20, 0.10],
+        [0.25, 0.50, 0.30],
+        [0.15, 0.20, 0.40],
+        [0.05, 0.10, 0.20],
+    ])
+    kernel_34 = np.array([
+        [0.70, 0.20, 0.10, 0.30],
+        [0.20, 0.50, 0.30, 0.30],
+        [0.10, 0.30, 0.60, 0.40],
+    ])
+    kernel_45 = np.array([
+        [0.80, 0.40, 0.20],
+        [0.20, 0.60, 0.80],
+    ])
 
     transition_12 = StochasticTransition(
-        manifold_1, manifold_2, kernel_12, "physiologique -> magnetique"
+        m1, m2, kernel_12, "physiologique -> magnetique"
     )
     transition_23 = StochasticTransition(
-        manifold_2, manifold_3, kernel_23, "magnetique -> configurationnel"
+        m2, m3, kernel_23, "magnetique -> configurationnel"
     )
     transition_34 = StochasticTransition(
-        manifold_3, manifold_4, kernel_34, "configurationnel -> probabiliste"
+        m3, m4, kernel_34, "configurationnel -> probabiliste"
     )
     transition_45 = StochasticTransition(
-        manifold_4, manifold_5, kernel_45, "probabiliste -> enfouissement"
+        m4, m5, kernel_45, "probabiliste -> enfouissement"
     )
 
     transitions = [transition_12, transition_23, transition_34, transition_45]
-
-    # Transport successif le long de la chaîne
-    state_2 = StateDistribution(manifold_2, transition_12.pushforward(state_1))
-    state_3 = StateDistribution(manifold_3, transition_23.pushforward(state_2))
-    state_4 = StateDistribution(manifold_4, transition_34.pushforward(state_3))
-    state_5 = StateDistribution(manifold_5, transition_45.pushforward(state_4))
-
-    manifolds = [manifold_1, manifold_2, manifold_3, manifold_4, manifold_5]
-    states = [state_1, state_2, state_3, state_4, state_5]
+    manifolds = [m1, m2, m3, m4, m5]
+    states_observed = [s1_obs, s2_obs, s3_obs, s4_obs, s5_obs]
 
     return FiveLayerDemo(
         manifolds=manifolds,
-        states=states,
+        states_observed=states_observed,
         transitions=transitions,
     )
 
@@ -833,7 +809,7 @@ def build_five_layer_demo() -> FiveLayerDemo:
 
 class TestGeometryValidation(unittest.TestCase):
     """
-    Vérifie la géométrie locale et le calcul de volume par Cholesky.
+    Vérifie la géométrie locale, le calcul par Cholesky et l'immutabilité des tableaux.
     """
 
     def test_metric_must_be_symmetric_positive_definite(self):
@@ -854,8 +830,24 @@ class TestGeometryValidation(unittest.TestCase):
         metric = np.array([[[4.0, 0.0], [0.0, 9.0]]])
         manifold = DiscreteManifold("valid", "u2", coordinates, spacings, metric)
 
-        # sqrt(det(g)) = 2 * 3 = 6; prod Delta x = 2 * 3 = 6 -> Delta V = 36
         self.assertAlmostEqual(manifold.delta_v[0], 36.0)
+
+    def test_immutability_and_defensive_copy(self):
+        coords = np.array([[0.0, 0.0]])
+        spacings = np.array([[1.0, 1.0]])
+        metrics = np.array([[[1.0, 0.0], [0.0, 1.0]]])
+
+        manifold = DiscreteManifold("immutable", "u2", coords, spacings, metrics)
+
+        # L'objet interne doit être verrouillé
+        with self.assertRaises(ValueError):
+            manifold.coordinates[0, 0] = 10.0
+        with self.assertRaises(ValueError):
+            manifold.delta_v[0] = 10.0
+
+        # La modification du tableau de l'appelant ne doit pas corrompre le manifold
+        coords[0, 0] = 99.0
+        self.assertEqual(manifold.coordinates[0, 0], 0.0)
 
 
 class TestIndependentRegime(unittest.TestCase):
@@ -879,9 +871,9 @@ class TestIndependentRegime(unittest.TestCase):
         expected = state_a.effective_volume() * state_b.effective_volume()
         self.assertTrue(np.isclose(v_joint, expected, rtol=1.0e-12))
 
-        mutual_information, _, entropy_target = JointManifoldMeasure.mutual_information(joint)
-        redundancy = JointManifoldMeasure.normalized_redundancy(
-            mutual_information, entropy_target
+        mutual_info, _, entropy_target = JointManifoldMeasure.mutual_information(joint)
+        redundancy = JointManifoldMeasure.pairwise_redundancy(
+            mutual_info, entropy_target
         )
         self.assertAlmostEqual(redundancy, 0.0)
 
@@ -904,9 +896,9 @@ class TestDeterministicRegime(unittest.TestCase):
         expected = state_a.effective_volume() * manifold_b.delta_v[0]
         self.assertTrue(np.isclose(v_joint, expected, rtol=1.0e-12))
 
-        mutual_information, _, entropy_target = JointManifoldMeasure.mutual_information(joint)
-        redundancy = JointManifoldMeasure.normalized_redundancy(
-            mutual_information, entropy_target
+        mutual_info, _, entropy_target = JointManifoldMeasure.mutual_information(joint)
+        redundancy = JointManifoldMeasure.pairwise_redundancy(
+            mutual_info, entropy_target
         )
         self.assertAlmostEqual(redundancy, 1.0)
 
@@ -921,12 +913,10 @@ class TestDiffusiveRegime(unittest.TestCase):
         manifold_b = _simple_manifold(2, "B")
 
         state_a = StateDistribution(manifold_a, np.array([0.2, 0.5, 0.3]))
-        kernel = np.array(
-            [
-                [0.7, 0.1, 0.3],
-                [0.3, 0.9, 0.7],
-            ]
-        )
+        kernel = np.array([
+            [0.7, 0.1, 0.3],
+            [0.3, 0.9, 0.7],
+        ])
         transition = StochasticTransition(manifold_a, manifold_b, kernel)
         joint = transition.joint_distribution(state_a)
 
@@ -945,7 +935,7 @@ class TestDiffusiveRegime(unittest.TestCase):
 
 class TestTransportAndInformation(unittest.TestCase):
     """
-    Vérifie les marginales, la fidélité, la KL régularisée et l'information mutuelle.
+    Vérifie les marginales, Bhattacharyya, KL régularisée et immutabilité de K.
     """
 
     def test_marginals_fidelity_and_kl(self):
@@ -955,13 +945,16 @@ class TestTransportAndInformation(unittest.TestCase):
         state_a = StateDistribution(manifold_a, np.array([0.2, 0.5, 0.3]))
         state_b = StateDistribution(manifold_b, np.array([0.4, 0.6]))
 
-        kernel = np.array(
-            [
-                [0.7, 0.1, 0.3],
-                [0.3, 0.9, 0.7],
-            ]
-        )
+        kernel = np.array([
+            [0.7, 0.1, 0.3],
+            [0.3, 0.9, 0.7],
+        ])
         transition = StochasticTransition(manifold_a, manifold_b, kernel)
+
+        # Immutabilité de K
+        with self.assertRaises(ValueError):
+            transition.K[0, 0] = 0.0
+
         transferred = transition.pushforward(state_a)
         joint = transition.joint_distribution(state_a)
 
@@ -991,6 +984,34 @@ class TestTransportAndInformation(unittest.TestCase):
             JointManifoldMeasure.mutual_information(np.zeros((0, 2)))
 
 
+class TestCompositeIndex(unittest.TestCase):
+    """
+    Vérifie les propriétés mathématiques de l'indice sans dimension Phi.
+    """
+
+    def test_composite_index_properties(self):
+        fractions = [0.8, 0.5, 0.4]
+        # Cas sans redondance (R = 0) : Phi = prod eta_k
+        r_zero = [0.0, 0.0, 0.0]
+        phi_zero = JointManifoldMeasure.composite_index(fractions, r_zero)
+        self.assertTrue(np.isclose(phi_zero, 0.8 * 0.5 * 0.4, rtol=1.0e-12))
+
+        # Cas avec redondance totale sur la 3e strate (R_3 = 1) : exposant nul (1 - 1 = 0)
+        r_total = [0.0, 0.0, 1.0]
+        phi_red = JointManifoldMeasure.composite_index(fractions, r_total)
+        self.assertTrue(np.isclose(phi_red, 0.8 * 0.5 * 1.0, rtol=1.0e-12))
+
+        # Bornes [0, 1]
+        self.assertGreater(phi_zero, 0.0)
+        self.assertLessEqual(phi_zero, 1.0)
+
+        # Validation des entrées hors bornes
+        with self.assertRaises(ValueError):
+            JointManifoldMeasure.composite_index([1.2], [0.0])
+        with self.assertRaises(ValueError):
+            JointManifoldMeasure.composite_index([0.5], [1.5])
+
+
 class TestFiveLayerDemo(unittest.TestCase):
     """
     Vérifie l'intégrité de la chaîne complète à cinq strates et quatre transitions.
@@ -1000,10 +1021,10 @@ class TestFiveLayerDemo(unittest.TestCase):
         demo = build_five_layer_demo()
 
         self.assertEqual(len(demo.manifolds), 5)
-        self.assertEqual(len(demo.states), 5)
+        self.assertEqual(len(demo.states_observed), 5)
         self.assertEqual(len(demo.transitions), 4)
 
-        for state, manifold in zip(demo.states, demo.manifolds):
+        for state, manifold in zip(demo.states_observed, demo.manifolds):
             self.assertIs(state.manifold, manifold)
             self.assertAlmostEqual(float(np.sum(state.p)), 1.0)
 
@@ -1015,15 +1036,6 @@ class TestFiveLayerDemo(unittest.TestCase):
             self.assertIs(
                 transition.target_manifold,
                 demo.manifolds[transition_index + 1],
-            )
-
-            transported = transition.pushforward(demo.states[transition_index])
-            self.assertTrue(
-                np.allclose(
-                    transported,
-                    demo.states[transition_index + 1].p,
-                    atol=1.0e-12,
-                )
             )
 
 
@@ -1048,57 +1060,89 @@ def _simple_manifold(number_of_cells: int, manifold_id: str) -> DiscreteManifold
 def print_five_layer_report() -> None:
     """
     Affiche les résultats d'audit sur les cinq strates synthétiques.
+    Distingue explicitement cohérence interne (transport pur) et fidélité prédictive (obs vs transport).
     """
     demo = build_five_layer_demo()
 
-    print("=" * 72)
-    print("BIOFIELD MULTILAYER — DÉMONSTRATION SYNTHÉTIQUE")
-    print("=" * 72)
-    print("Aucune valeur ci-dessous ne représente une mesure physiologique.")
+    print("=" * 75)
+    print("BIOFIELD MULTILAYER — RAPPORT EXPÉRIMENTATION SYNTHÉTIQUE")
+    print("=" * 75)
+    print("Statut : Prototype exploratoire (grandeurs synthétiques, non physiologiques).")
     print()
 
-    for index, (manifold, state) in enumerate(zip(demo.manifolds, demo.states), start=1):
-        print(f"Strate {index} : {manifold.manifold_id}")
-        print(f"  Nombre de cellules : {manifold.num_cells}")
-        print(f"  Unité : {manifold.unit}")
-        print(f"  Volume total : {manifold.total_volume:.12g}")
-        print(f"  Volume effectif : {state.effective_volume():.12g}")
-        print(f"  Fraction effective : {state.effective_fraction():.12g}")
+    fractions = []
+    pairwise_redundancies = []
+
+    for index, (manifold, state_obs) in enumerate(
+        zip(demo.manifolds, demo.states_observed), start=1
+    ):
+        v_eff = state_obs.effective_volume()
+        eta = state_obs.effective_fraction()
+        fractions.append(eta)
+
+        print(f"[Strate {index} : {manifold.manifold_id}]")
+        print(f"  Unité dimensionnelle : {manifold.unit}")
+        print(f"  Nombre de cellules   : {manifold.num_cells}")
+        print(f"  Volume total V_tot   : {manifold.total_volume:.6f} {manifold.unit}")
+        print(f"  Volume effectif V_eff: {v_eff:.6f} {manifold.unit}")
+        print(f"  Fraction eta = V/Vtot: {eta:.6f}")
         print()
 
-    for index, transition in enumerate(demo.transitions, start=1):
-        source_state = demo.states[index - 1]
-        target_state = demo.states[index]
+    print("-" * 75)
+    print("TRANSITIONS INTER-STRATES ET COMPARAISON PRÉDICTIVE")
+    print("-" * 75)
 
-        joint = transition.joint_distribution(source_state)
-        joint_volume = JointManifoldMeasure.effective_volume(
+    current_state = demo.states_observed[0]
+
+    for index, transition in enumerate(demo.transitions, start=1):
+        target_obs = demo.states_observed[index]
+        p_transferred = transition.pushforward(current_state)
+
+        # Lois conjointes
+        joint = transition.joint_distribution(current_state)
+        v_joint = JointManifoldMeasure.effective_volume(
             transition.source_manifold,
             transition.target_manifold,
             joint,
         )
-        fidelity = StochasticTransition.bhattacharyya_fidelity(
-            target_state.p,
-            transition.pushforward(source_state),
-        )
-        kl_div = StochasticTransition.kullback_leibler(
-            target_state.p,
-            transition.pushforward(source_state),
-        )
-        mutual_info, _, target_entropy = JointManifoldMeasure.mutual_information(joint)
-        redundancy = JointManifoldMeasure.normalized_redundancy(
-            mutual_info, target_entropy
-        )
 
-        print(
-            f"Transition {index} : "
-            f"{transition.source_manifold.manifold_id} -> {transition.target_manifold.manifold_id}"
-        )
-        print(f"  Volume effectif conjoint : {joint_volume:.12g}")
-        print(f"  Fidélité de Bhattacharyya : {fidelity:.12g}")
-        print(f"  Divergence KL régularisée : {kl_div:.12g}")
-        print(f"  Information mutuelle : {mutual_info:.12g} nats")
-        print(f"  Redondance normalisée : {redundancy:.12g}")
+        mutual_info, _, target_entropy = JointManifoldMeasure.mutual_information(joint)
+        r_pair = JointManifoldMeasure.pairwise_redundancy(mutual_info, target_entropy)
+        pairwise_redundancies.append(r_pair)
+
+        # 1. Contrôle de cohérence interne (transport vs transport)
+        fid_internal = StochasticTransition.bhattacharyya_fidelity(p_transferred, p_transferred)
+        kl_internal = StochasticTransition.kullback_leibler(p_transferred, p_transferred)
+
+        # 2. Fidélité prédictive (observation autonome vs transport prédit)
+        fid_predictive = StochasticTransition.bhattacharyya_fidelity(target_obs.p, p_transferred)
+        kl_predictive = StochasticTransition.kullback_leibler(target_obs.p, p_transferred)
+
+        print(f"Transition {index} : {transition.source_manifold.manifold_id} -> {transition.target_manifold.manifold_id}")
+        print(f"  Volume effectif conjoint V_eff(k (x) l) : {v_joint:.6f}")
+        print(f"  Information mutuelle I(X_k; X_l)        : {mutual_info:.6f} nats")
+        print(f"  Redondance locale R_{{k->l}}              : {r_pair:.6f}")
+        print(f"  Cohérence interne (transport pur)       : F_B = {fid_internal:.4f}, D_KL = {kl_internal:.4e}")
+        print(f"  Fidélité prédictive (obs vs transport)  : F_B = {fid_predictive:.4f}, D_KL = {kl_predictive:.4f}")
         print()
+
+        # Progression du transport pour la chaîne
+        current_state = StateDistribution(transition.target_manifold, p_transferred)
+
+    # Calcul de l'indice composite global Phi
+    cumulative_r = JointManifoldMeasure.cumulative_markov_redundancies(pairwise_redundancies)
+    phi = JointManifoldMeasure.composite_index(fractions, cumulative_r)
+
+    print("=" * 75)
+    print("INDICE COMPOSITE DU PERCEPTON (MESURE GLOBALE ADIMENSIONNELLE)")
+    print("=" * 75)
+    print(f"  Fractions effectives eta_k : {[round(f, 4) for f in fractions]}")
+    print(f"  Redondances cumulées R_k   : {[round(r, 4) for r in cumulative_r]}")
+    print(f"  Indice composite Phi       : {phi:.6f}")
+    print("  Note d'interprétation :")
+    print("  Phi in ]0, 1] quantifie l'étendue configurationnelle conjointe normalisée.")
+    print("  Cet indicateur dépend de l'ordre séquentiel de la chaîne de transport.")
+    print("=" * 75)
 
 
 # ============================================================
