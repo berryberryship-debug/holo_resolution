@@ -1,41 +1,43 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL — ESTIMATEUR DU VOLUME PERCEPTIF EFFECTIF
 
 Fichier : biofield_percepton_estimator.py
+Auteur : Xioranne Lessard
+Statut : prototype mathématique exploratoire
 
-Chaîne de calcul :
+CHAÎNE DE CALCUL
     covariance empirique
         -> information mutuelle gaussienne
         -> allocation de Shapley
         -> densité informationnelle discrète
         -> volume perceptif effectif V_P
 
-Contrôles :
-    - validation de la covariance complète ;
-    - diagonalisation de Jacobi avec contrôle du résidu ;
+CONTRÔLES
+    - validation des matrices et covariances ;
+    - diagonalisation de Jacobi ;
+    - contrôle de reconstruction spectrale ;
     - contrôle de semi-définie positivité ;
-    - gestion des rangs spectraux effectifs ;
+    - gestion du rang spectral effectif ;
     - détection des dépendances déterministes ;
     - information mutuelle sur le support propre de la cible ;
     - efficacité et positivité de Shapley ;
-    - validation stricte des volumes élémentaires ;
+    - validation des volumes élémentaires ;
     - surrogates par décalages circulaires ;
     - p-valeur empirique Monte-Carlo.
 
-Dépendances : bibliothèque standard Python uniquement.
+DÉPENDANCES
+    Bibliothèque standard Python uniquement.
 
-Limites :
+LIMITES
     - estimateur gaussien ;
     - Shapley exact, complexité exponentielle ;
     - modèle nul circulaire soumis à une hypothèse de stationnarité ;
     - les volumes physiques doivent être fournis et étalonnés
-      dans une géométrie spatiale commune.
-
-Auteur : Xioranne Lessard
-Statut : prototype mathématique exploratoire
+      dans une géométrie spatiale commune ;
+    - les contributions informationnelles ne constituent pas,
+      à elles seules, une localisation physique de l'information.
 """
 
 from __future__ import annotations
@@ -44,12 +46,7 @@ import itertools
 import math
 import random
 
-from typing import (
-    Dict,
-    List,
-    Sequence,
-    Tuple,
-)
+from typing import Dict, List, Sequence, Tuple
 
 
 # ============================================================
@@ -60,7 +57,6 @@ EPS_EIGEN = 1e-11
 EPS_SYMMETRY = 1e-10
 EPS_RECONSTRUCTION = 1e-10
 EPS_SHAPLEY = 1e-10
-EPS_VOLUME = 1e-14
 
 DEFAULT_MAX_SWEEPS = 100
 DEFAULT_MAX_EXACT_PLAYERS = 16
@@ -91,10 +87,8 @@ def validate_finite_matrix(
     name: str = "matrix",
 ) -> None:
 
-    if not matrix:
-        raise CovarianceMatrixError(
-            f"{name} est vide."
-        )
+    if len(matrix) == 0:
+        raise CovarianceMatrixError(f"{name} est vide.")
 
     n = len(matrix)
 
@@ -103,7 +97,7 @@ def validate_finite_matrix(
         if len(row) != n:
             raise CovarianceMatrixError(
                 f"{name} doit être carrée : "
-                f"ligne {i} de longueur {len(row)}, attendu {n}."
+                f"ligne {i}, longueur {len(row)}, attendu {n}."
             )
 
         for j, value in enumerate(row):
@@ -135,10 +129,8 @@ def is_symmetric(
         for j in range(i + 1, n):
 
             if abs(
-                float(matrix[i][j])
-                - float(matrix[j][i])
+                float(matrix[i][j]) - float(matrix[j][i])
             ) > tol * scale:
-
                 return False
 
     return True
@@ -152,7 +144,6 @@ def validate_symmetric_matrix(
     validate_finite_matrix(matrix, name)
 
     if not is_symmetric(matrix):
-
         raise CovarianceMatrixError(
             f"{name} n'est pas symétrique."
         )
@@ -165,9 +156,6 @@ def validate_symmetric_matrix(
 def frobenius_norm(
     matrix: Sequence[Sequence[float]],
 ) -> float:
-
-    if not matrix:
-        return 0.0
 
     return math.sqrt(
         sum(
@@ -197,10 +185,7 @@ def off_diagonal_norm(
 def identity_matrix(n: int) -> List[List[float]]:
 
     return [
-        [
-            1.0 if i == j else 0.0
-            for j in range(n)
-        ]
+        [1.0 if i == j else 0.0 for j in range(n)]
         for i in range(n)
     ]
 
@@ -212,10 +197,7 @@ def transpose(
     if not matrix:
         return []
 
-    return [
-        list(column)
-        for column in zip(*matrix)
-    ]
+    return [list(column) for column in zip(*matrix)]
 
 
 def mat_mul(
@@ -227,21 +209,18 @@ def mat_mul(
         return []
 
     if len(A[0]) != len(B):
-        raise ValueError(
-            "Dimensions incompatibles pour mat_mul."
-        )
+        raise ValueError("Dimensions incompatibles pour mat_mul.")
 
     n = len(A)
     p = len(B)
     m = len(B[0])
 
-    result = [
-        [0.0] * m
-        for _ in range(n)
-    ]
+    if any(len(row) != m for row in B):
+        raise ValueError("La matrice B est irrégulière.")
+
+    result = [[0.0] * m for _ in range(n)]
 
     for i in range(n):
-
         for k in range(p):
 
             aik = float(A[i][k])
@@ -250,10 +229,7 @@ def mat_mul(
                 continue
 
             for j in range(m):
-
-                result[i][j] += (
-                    aik * float(B[k][j])
-                )
+                result[i][j] += aik * float(B[k][j])
 
     return result
 
@@ -269,20 +245,13 @@ def mat_submatrix(
     for index in list(rows) + list(cols):
 
         if not isinstance(index, int):
-            raise ValueError(
-                "Les indices doivent être des entiers."
-            )
+            raise ValueError("Les indices doivent être entiers.")
 
         if index < 0 or index >= n:
-            raise ValueError(
-                f"Indice hors limites : {index}."
-            )
+            raise ValueError(f"Indice hors limites : {index}.")
 
     return [
-        [
-            float(matrix[r][c])
-            for c in cols
-        ]
+        [float(matrix[r][c]) for c in cols]
         for r in rows
     ]
 
@@ -293,9 +262,10 @@ def matrix_difference(
 ) -> List[List[float]]:
 
     if len(A) != len(B):
-        raise ValueError(
-            "Dimensions incompatibles."
-        )
+        raise ValueError("Dimensions incompatibles.")
+
+    if any(len(A[i]) != len(B[i]) for i in range(len(A))):
+        raise ValueError("Dimensions incompatibles.")
 
     return [
         [
@@ -316,70 +286,43 @@ def eigh_jacobi(
     max_sweeps: int = DEFAULT_MAX_SWEEPS,
 ) -> Tuple[List[float], List[List[float]]]:
     """
-    Diagonalisation spectrale d'une matrice symétrique réelle.
+    Diagonalisation d'une matrice symétrique réelle.
 
-    Retour :
-        eigenvalues : valeurs propres
-        eigenvectors : vecteurs propres en colonnes
+    Les vecteurs propres sont retournés en colonnes.
 
-    La convergence est contrôlée par :
+    Critère de convergence :
+        ||off(D)||_F <= tol * ||A||_F
 
-        off(D) < tol * ||A||_F
-
-    Une exception est levée si le critère n'est pas atteint.
+    La reconstruction A = V D V^T est contrôlée.
     """
 
-    validate_symmetric_matrix(
-        matrix,
-        "Jacobi input",
-    )
+    validate_symmetric_matrix(matrix, "Jacobi input")
 
     if not math.isfinite(tol) or tol <= 0.0:
-        raise ValueError(
-            "tol doit être strictement positif et fini."
-        )
+        raise ValueError("tol doit être positif et fini.")
 
     if max_sweeps < 1:
-        raise ValueError(
-            "max_sweeps doit être positif."
-        )
+        raise ValueError("max_sweeps doit être positif.")
 
     n = len(matrix)
 
     if n == 1:
+        return [float(matrix[0][0])], [[1.0]]
 
-        return (
-            [float(matrix[0][0])],
-            [[1.0]],
-        )
-
-    D = [
-        [float(value) for value in row]
-        for row in matrix
-    ]
-
+    D = [[float(value) for value in row] for row in matrix]
     V = identity_matrix(n)
 
     norm_A = frobenius_norm(D)
 
     if norm_A == 0.0:
-
-        return (
-            [0.0] * n,
-            identity_matrix(n),
-        )
+        return [0.0] * n, identity_matrix(n)
 
     stop_tol = tol * norm_A
-
     converged = False
-    residual = off_diagonal_norm(D)
 
     for _ in range(max_sweeps):
 
-        residual = off_diagonal_norm(D)
-
-        if residual <= stop_tol:
-
+        if off_diagonal_norm(D) <= stop_tol:
             converged = True
             break
 
@@ -446,7 +389,6 @@ def eigh_jacobi(
     residual = off_diagonal_norm(D)
 
     if residual > stop_tol:
-
         raise CovarianceMatrixError(
             "Échec de convergence Jacobi : "
             f"résidu={residual:.3e}, "
@@ -454,13 +396,7 @@ def eigh_jacobi(
             f"balayages={max_sweeps}."
         )
 
-    eigenvalues = [
-        D[i][i]
-        for i in range(n)
-    ]
-
-    # Contrôle de reconstruction :
-    # A ≈ V D V^T
+    eigenvalues = [D[i][i] for i in range(n)]
 
     diagonal = [
         [
@@ -476,17 +412,10 @@ def eigh_jacobi(
     )
 
     reconstruction_error = frobenius_norm(
-        matrix_difference(
-            reconstructed,
-            matrix,
-        )
+        matrix_difference(reconstructed, matrix)
     )
 
-    if reconstruction_error > (
-        EPS_RECONSTRUCTION
-        * max(1.0, norm_A)
-    ):
-
+    if reconstruction_error > EPS_RECONSTRUCTION * max(1.0, norm_A):
         raise CovarianceMatrixError(
             "Échec du contrôle de reconstruction Jacobi : "
             f"erreur={reconstruction_error:.3e}."
@@ -508,45 +437,27 @@ def spectral_decomposition(
     List[int],
     float,
 ]:
-    """
-    Détermine les valeurs propres, le support régulier et le rang.
 
-    Le seuil est relatif à l'échelle spectrale :
-
-        cutoff = rel_tol * lambda_max
-
-    Les valeurs propres négatives au-delà de la tolérance
-    sont rejetées.
-    """
-
-    validate_symmetric_matrix(
-        matrix,
-        "spectral matrix",
-    )
+    validate_symmetric_matrix(matrix, "spectral matrix")
 
     if not math.isfinite(rel_tol) or rel_tol <= 0.0:
-        raise ValueError(
-            "rel_tol doit être positif et fini."
-        )
+        raise ValueError("rel_tol doit être positif et fini.")
 
     eigenvalues, eigenvectors = eigh_jacobi(matrix)
 
     max_eig = max(
-        [abs(value) for value in eigenvalues],
+        (abs(value) for value in eigenvalues),
         default=0.0,
     )
 
     scale = max(max_eig, 1e-300)
-
     negative_tol = 1e-10 * scale
 
     for value in eigenvalues:
 
         if value < -negative_tol:
-
             raise CovarianceMatrixError(
-                "Valeur propre négative : "
-                f"{value:.3e}."
+                f"Valeur propre négative : {value:.3e}."
             )
 
     cutoff = rel_tol * max_eig
@@ -557,26 +468,13 @@ def spectral_decomposition(
         if value > cutoff
     ]
 
-    return (
-        eigenvalues,
-        eigenvectors,
-        support,
-        cutoff,
-    )
+    return eigenvalues, eigenvectors, support, cutoff
 
 
 def pinv_and_pseudodet(
     matrix: Sequence[Sequence[float]],
     rel_tol: float = EPS_EIGEN,
-) -> Tuple[
-    List[List[float]],
-    float,
-    int,
-]:
-    """
-    Calcule le pseudo-inverse et le pseudo-déterminant
-    sur le support spectral régulier.
-    """
+) -> Tuple[List[List[float]], float, int]:
 
     eigenvalues, V, support, _ = spectral_decomposition(
         matrix,
@@ -585,19 +483,13 @@ def pinv_and_pseudodet(
 
     n = len(eigenvalues)
 
-    pseudo_inv = [
-        [0.0] * n
-        for _ in range(n)
-    ]
-
+    pseudo_inv = [[0.0] * n for _ in range(n)]
     pseudo_det = 1.0
 
     for index in support:
 
         lam = eigenvalues[index]
-
         pseudo_det *= lam
-
         inv_lam = 1.0 / lam
 
         for r in range(n):
@@ -605,35 +497,15 @@ def pinv_and_pseudodet(
             vr = V[r][index]
 
             for c in range(n):
+                pseudo_inv[r][c] += inv_lam * vr * V[c][index]
 
-                pseudo_inv[r][c] += (
-                    inv_lam
-                    * vr
-                    * V[c][index]
-                )
-
-    return (
-        pseudo_inv,
-        pseudo_det,
-        len(support),
-    )
+    return pseudo_inv, pseudo_det, len(support)
 
 
 def validate_covariance(
     covariance: Sequence[Sequence[float]],
     rel_tol: float = EPS_EIGEN,
 ) -> Tuple[int, float]:
-    """
-    Valide une covariance complète :
-        - carrée ;
-        - finie ;
-        - symétrique ;
-        - semi-définie positive.
-
-    Retourne :
-        rang effectif ;
-        pseudo-déterminant.
-    """
 
     _, pseudo_det, rank = pinv_and_pseudodet(
         covariance,
@@ -653,34 +525,22 @@ def project_onto_support(
     support: Sequence[int],
 ) -> List[List[float]]:
     """
-    Projette une matrice sur le support propre de la cible.
-
-    La projection est :
-
-        U^T matrix U
-
-    où U contient les vecteurs propres associés
-    aux valeurs propres conservées.
+    Calcule U^T matrix U, où U contient les vecteurs propres
+    associés au support spectral conservé.
     """
-
-    n = len(matrix)
 
     if not support:
         return []
 
+    n = len(matrix)
+
     U = [
-        [
-            eigenvectors[row][index]
-            for index in support
-        ]
+        [eigenvectors[row][index] for index in support]
         for row in range(n)
     ]
 
     return mat_mul(
-        mat_mul(
-            transpose(U),
-            matrix,
-        ),
+        mat_mul(transpose(U), matrix),
         U,
     )
 
@@ -696,40 +556,28 @@ def validate_sensor_blocks(
 ) -> None:
 
     if not sensor_blocks:
-        raise ValueError(
-            "Au moins un bloc de capteurs est requis."
-        )
+        raise ValueError("Au moins un bloc de capteurs est requis.")
 
     if not target_indices:
-        raise ValueError(
-            "La cible doit contenir au moins un indice."
-        )
+        raise ValueError("La cible doit contenir au moins un indice.")
 
     occupied = set()
 
     for block_index, block in enumerate(sensor_blocks):
 
         if not block:
-            raise ValueError(
-                f"Le bloc {block_index} est vide."
-            )
+            raise ValueError(f"Le bloc {block_index} est vide.")
 
         for index in block:
 
             if not isinstance(index, int):
-                raise ValueError(
-                    "Les indices doivent être entiers."
-                )
+                raise ValueError("Les indices doivent être entiers.")
 
             if index < 0 or index >= dimension:
-                raise ValueError(
-                    f"Indice capteur hors limites : {index}."
-                )
+                raise ValueError(f"Indice capteur hors limites : {index}.")
 
             if index in occupied:
-                raise ValueError(
-                    f"Indice capteur dupliqué : {index}."
-                )
+                raise ValueError(f"Indice capteur dupliqué : {index}.")
 
             occupied.add(index)
 
@@ -738,29 +586,22 @@ def validate_sensor_blocks(
     for index in target_indices:
 
         if not isinstance(index, int):
-            raise ValueError(
-                "Les indices de cible doivent être entiers."
-            )
+            raise ValueError("Les indices de cible doivent être entiers.")
 
         if index < 0 or index >= dimension:
-            raise ValueError(
-                f"Indice cible hors limites : {index}."
-            )
+            raise ValueError(f"Indice cible hors limites : {index}.")
 
         if index in target_set:
-            raise ValueError(
-                f"Indice cible dupliqué : {index}."
-            )
+            raise ValueError(f"Indice cible dupliqué : {index}.")
 
         target_set.add(index)
 
     overlap = occupied.intersection(target_set)
 
     if overlap:
-
         raise ValueError(
-            "Les indices des capteurs et de la cible "
-            f"se chevauchent : {sorted(overlap)}."
+            "Les indices des capteurs et de la cible se chevauchent : "
+            f"{sorted(overlap)}."
         )
 
 
@@ -779,10 +620,7 @@ class GaussianShapleyAllocator:
         max_exact_players: int = DEFAULT_MAX_EXACT_PLAYERS,
     ):
 
-        validate_symmetric_matrix(
-            cov,
-            "covariance complète",
-        )
+        validate_symmetric_matrix(cov, "covariance complète")
 
         self.cov = [
             [float(value) for value in row]
@@ -797,32 +635,19 @@ class GaussianShapleyAllocator:
             self.dimension,
         )
 
-        self.blocks = [
-            list(block)
-            for block in sensor_blocks
-        ]
-
+        self.blocks = [list(block) for block in sensor_blocks]
         self.target = list(target_indices)
-
         self.K = len(self.blocks)
 
         if self.K > max_exact_players:
-
             raise ValueError(
-                f"Shapley exact limité ici à "
-                f"{max_exact_players} joueurs. "
-                f"Nombre reçu : {self.K}. "
-                "Une approximation Monte-Carlo est nécessaire "
-                "pour un nombre supérieur."
+                f"Shapley exact limité à {max_exact_players} joueurs. "
+                f"Nombre reçu : {self.K}."
             )
 
         self.rel_tol = rel_tol
 
-        # Validation de la covariance jointe complète.
-        validate_covariance(
-            self.cov,
-            rel_tol,
-        )
+        validate_covariance(self.cov, rel_tol)
 
         sigma_EE = mat_submatrix(
             self.cov,
@@ -843,7 +668,6 @@ class GaussianShapleyAllocator:
         self.rank_E = len(self.target_support)
 
         if self.rank_E == 0:
-
             raise CovarianceMatrixError(
                 "La cible possède un rang effectif nul."
             )
@@ -864,25 +688,16 @@ class GaussianShapleyAllocator:
         )
 
         if self.rank_support != self.rank_E:
-
             raise CovarianceMatrixError(
                 "Incohérence du support spectral de la cible."
             )
 
         if self.det_EE <= 0.0:
-
             raise CovarianceMatrixError(
                 "Pseudo-déterminant de cible invalide."
             )
 
-        self._v_cache: Dict[
-            Tuple[int, ...],
-            float,
-        ] = {}
-
-    # --------------------------------------------------------
-    # INFORMATION MUTUELLE
-    # --------------------------------------------------------
+        self._v_cache: Dict[Tuple[int, ...], float] = {}
 
     def mutual_info(
         self,
@@ -899,9 +714,7 @@ class GaussianShapleyAllocator:
         for index in key:
 
             if index < 0 or index >= self.K:
-                raise ValueError(
-                    f"Joueur Shapley invalide : {index}."
-                )
+                raise ValueError(f"Joueur Shapley invalide : {index}.")
 
         if not key:
             return 0.0
@@ -912,9 +725,7 @@ class GaussianShapleyAllocator:
         cols_A = []
 
         for sensor_idx in key:
-            cols_A.extend(
-                self.blocks[sensor_idx]
-            )
+            cols_A.extend(self.blocks[sensor_idx])
 
         sigma_AA = mat_submatrix(
             self.cov,
@@ -946,23 +757,11 @@ class GaussianShapleyAllocator:
         )
 
         if rank_A == 0:
-
             self._v_cache[key] = 0.0
-
             return 0.0
 
-        # Covariance conditionnelle :
-        #
-        # Sigma(E|A) = Sigma_EE
-        #              - Sigma_EA Sigma_AA+ Sigma_AE
-
-        tmp = mat_mul(
-            sigma_EA,
-            inv_AA,
-        )
-
         reduction = mat_mul(
-            tmp,
+            mat_mul(sigma_EA, inv_AA),
             sigma_AE,
         )
 
@@ -971,37 +770,26 @@ class GaussianShapleyAllocator:
             reduction,
         )
 
-        # Projection sur le support de la cible.
         cond_support_cov = project_onto_support(
             cond_cov,
             self.target_eigenvectors,
             self.target_support,
         )
 
-        (
-            _,
-            det_cond,
-            rank_cond,
-        ) = pinv_and_pseudodet(
+        _, det_cond, rank_cond = pinv_and_pseudodet(
             cond_support_cov,
             self.rel_tol,
         )
 
-        # Une perte de rang sur le support de E
-        # correspond à une prédiction déterministe.
-
         if rank_cond < self.rank_E:
-
             raise DeterministicInformationError(
                 "Dépendance déterministe détectée : "
-                f"rang(E|S)={rank_cond}, "
-                f"rang(E)={self.rank_E}. "
-                "L'information mutuelle gaussienne "
-                "continue diverge vers +infini."
+                f"rang(E|S)={rank_cond}, rang(E)={self.rank_E}. "
+                "L'information mutuelle gaussienne continue "
+                "diverge vers +infini."
             )
 
         if det_cond <= 0.0:
-
             raise DeterministicInformationError(
                 "Déterminant conditionnel nul ou négatif."
             )
@@ -1009,7 +797,6 @@ class GaussianShapleyAllocator:
         ratio = self.det_EE / det_cond
 
         if not math.isfinite(ratio) or ratio <= 0.0:
-
             raise CovarianceMatrixError(
                 "Rapport des déterminants invalide."
             )
@@ -1017,21 +804,17 @@ class GaussianShapleyAllocator:
         if ratio < 1.0:
 
             if abs(ratio - 1.0) <= 1e-10:
-
                 ratio = 1.0
-
             else:
-
                 raise CovarianceMatrixError(
                     "Incohérence entropique : "
-                    "la covariance conditionnelle "
-                    "est supérieure à la covariance initiale."
+                    "la covariance conditionnelle est supérieure "
+                    "à la covariance initiale."
                 )
 
         value = 0.5 * math.log2(ratio)
 
         if not math.isfinite(value):
-
             raise CovarianceMatrixError(
                 "Information mutuelle non finie."
             )
@@ -1040,35 +823,22 @@ class GaussianShapleyAllocator:
 
         return value
 
-    # --------------------------------------------------------
-    # SHAPLEY EXACT
-    # --------------------------------------------------------
-
     def compute_shapley_values(self) -> List[float]:
 
         phi = [0.0] * self.K
-
         all_nodes = list(range(self.K))
-
         factorial_K = math.factorial(self.K)
 
         for k in range(self.K):
 
-            others = [
-                i
-                for i in all_nodes
-                if i != k
-            ]
-
+            others = [i for i in all_nodes if i != k]
             total_k = 0.0
 
             for subset_size in range(self.K):
 
                 coefficient = (
                     math.factorial(subset_size)
-                    * math.factorial(
-                        self.K - subset_size - 1
-                    )
+                    * math.factorial(self.K - subset_size - 1)
                     / factorial_K
                 )
 
@@ -1077,55 +847,33 @@ class GaussianShapleyAllocator:
                     subset_size,
                 ):
 
-                    without = self.mutual_info(
-                        subset
-                    )
+                    without = self.mutual_info(subset)
+                    with_player = self.mutual_info(subset + (k,))
 
-                    with_player = self.mutual_info(
-                        subset + (k,)
-                    )
-
-                    increment = (
-                        with_player - without
-                    )
+                    increment = with_player - without
 
                     if increment < -EPS_SHAPLEY:
-
                         raise ShapleyComputationError(
                             "Incrément d'information négatif : "
-                            f"joueur={k}, "
-                            f"incrément={increment:.3e}."
+                            f"joueur={k}, incrément={increment:.3e}."
                         )
 
                     if increment < 0.0:
                         increment = 0.0
 
-                    total_k += (
-                        coefficient * increment
-                    )
+                    total_k += coefficient * increment
 
             if total_k < -EPS_SHAPLEY:
-
                 raise ShapleyComputationError(
                     f"Contribution négative pour le joueur {k}."
                 )
 
             phi[k] = max(0.0, total_k)
 
-        # Contrôle d'efficacité :
-        #
-        # Somme(phi_k) = I(S_total ; E)
-
-        total_information = self.mutual_info(
-            tuple(all_nodes)
-        )
-
+        total_information = self.mutual_info(tuple(all_nodes))
         allocated_information = sum(phi)
 
-        error = abs(
-            allocated_information
-            - total_information
-        )
+        error = abs(allocated_information - total_information)
 
         tolerance = EPS_SHAPLEY * max(
             1.0,
@@ -1133,7 +881,6 @@ class GaussianShapleyAllocator:
         )
 
         if error > tolerance:
-
             raise ShapleyComputationError(
                 "Échec de la propriété d'efficacité : "
                 f"somme Shapley={allocated_information:.12g}, "
@@ -1151,11 +898,7 @@ class GaussianShapleyAllocator:
 def compute_effective_volume(
     phi: Sequence[float],
     delta_V: Sequence[float],
-) -> Tuple[
-    float,
-    List[float],
-    List[float],
-]:
+) -> Tuple[float, List[float], List[float]]:
     """
     Calcule :
 
@@ -1165,8 +908,8 @@ def compute_effective_volume(
 
         V_P = 1 / somme(p_k² / delta_V_k)
 
-    Les delta_V doivent représenter des volumes physiques
-    positifs dans une même géométrie.
+    Les delta_V doivent être des volumes physiques positifs,
+    définis dans une géométrie spatiale commune.
 
     Retour :
         V_P, probabilités, densités discrètes.
@@ -1178,48 +921,43 @@ def compute_effective_volume(
         )
 
     if not phi:
-        raise ValueError(
-            "Les contributions sont vides."
-        )
+        raise ValueError("Les contributions sont vides.")
 
-    for k, (p_value, volume) in enumerate(
-        zip(phi, delta_V)
-    ):
+    contributions = []
+    volumes = []
 
-        if not math.isfinite(float(p_value)):
+    for k, (p_value, volume) in enumerate(zip(phi, delta_V)):
 
-            raise ValueError(
-                f"phi[{k}] n'est pas fini."
-            )
+        p_value = float(p_value)
+        volume = float(volume)
+
+        if not math.isfinite(p_value):
+            raise ValueError(f"phi[{k}] n'est pas fini.")
 
         if p_value < 0.0:
-
             raise ValueError(
                 f"phi[{k}] négatif : {p_value}."
             )
 
-        if not math.isfinite(float(volume)):
-
-            raise ValueError(
-                f"delta_V[{k}] n'est pas fini."
-            )
+        if not math.isfinite(volume):
+            raise ValueError(f"delta_V[{k}] n'est pas fini.")
 
         if volume <= 0.0:
-
             raise ValueError(
                 f"delta_V[{k}] doit être positif."
             )
 
-    total_info = sum(phi)
+        contributions.append(p_value)
+        volumes.append(volume)
+
+    total_info = math.fsum(contributions)
 
     if not math.isfinite(total_info):
+        raise ValueError("Somme des contributions non finie.")
 
-        raise ValueError(
-            "Somme des contributions non finie."
-        )
-
-    if total_info <= EPS_VOLUME:
-
+    # Une information strictement positive, même très faible,
+    # doit pouvoir être normalisée.
+    if total_info <= 0.0:
         return (
             0.0,
             [0.0] * len(phi),
@@ -1228,36 +966,32 @@ def compute_effective_volume(
 
     probabilities = [
         value / total_info
-        for value in phi
+        for value in contributions
     ]
 
-    # Contrôle de normalisation.
-    probability_sum = sum(probabilities)
+    probability_sum = math.fsum(probabilities)
 
     if abs(probability_sum - 1.0) > 1e-12:
-
         raise ValueError(
             "Échec de normalisation des probabilités."
         )
 
     densities = [
-        probabilities[k] / delta_V[k]
+        probabilities[k] / volumes[k]
         for k in range(len(phi))
     ]
 
-    participation = sum(
-        probabilities[k] ** 2 / delta_V[k]
+    participation = math.fsum(
+        probabilities[k] ** 2 / volumes[k]
         for k in range(len(phi))
     )
 
     if not math.isfinite(participation):
-
         raise ValueError(
             "Somme de participation non finie."
         )
 
     if participation <= 0.0:
-
         raise ValueError(
             "Somme de participation nulle."
         )
@@ -1265,16 +999,9 @@ def compute_effective_volume(
     volume_effective = 1.0 / participation
 
     if not math.isfinite(volume_effective):
+        raise ValueError("Volume effectif non fini.")
 
-        raise ValueError(
-            "Volume effectif non fini."
-        )
-
-    return (
-        volume_effective,
-        probabilities,
-        densities,
-    )
+    return volume_effective, probabilities, densities
 
 
 # ============================================================
@@ -1286,9 +1013,7 @@ def validate_time_series(
 ) -> Tuple[int, int]:
 
     if not data:
-        raise ValueError(
-            "Série temporelle vide."
-        )
+        raise ValueError("Série temporelle vide.")
 
     T = len(data)
     d = len(data[0])
@@ -1299,14 +1024,11 @@ def validate_time_series(
         )
 
     if d < 1:
-        raise ValueError(
-            "Aucune variable détectée."
-        )
+        raise ValueError("Aucune variable détectée.")
 
     for t, row in enumerate(data):
 
         if len(row) != d:
-
             raise ValueError(
                 f"Dimension incohérente à l'instant {t}."
             )
@@ -1314,7 +1036,6 @@ def validate_time_series(
         for j, value in enumerate(row):
 
             if not math.isfinite(float(value)):
-
                 raise ValueError(
                     f"Donnée non finie à ({t}, {j})."
                 )
@@ -1325,24 +1046,16 @@ def validate_time_series(
 def sample_covariance(
     data: Sequence[Sequence[float]],
 ) -> List[List[float]]:
-    """
-    Covariance empirique avec normalisation T-1.
-    """
+    """Covariance empirique avec normalisation T-1."""
 
     T, d = validate_time_series(data)
 
     means = [
-        sum(
-            float(data[t][j])
-            for t in range(T)
-        ) / T
+        math.fsum(float(data[t][j]) for t in range(T)) / T
         for j in range(d)
     ]
 
-    covariance = [
-        [0.0] * d
-        for _ in range(d)
-    ]
+    covariance = [[0.0] * d for _ in range(d)]
 
     for t in range(T):
 
@@ -1354,10 +1067,7 @@ def sample_covariance(
         for i in range(d):
 
             for j in range(i, d):
-
-                covariance[i][j] += (
-                    diff[i] * diff[j]
-                )
+                covariance[i][j] += diff[i] * diff[j]
 
     for i in range(d):
 
@@ -1388,31 +1098,26 @@ def autocorrelation(
     n = len(series)
 
     if n < 2:
-        raise ValueError(
-            "Série trop courte."
-        )
+        raise ValueError("Série trop courte.")
 
     if lag < 0 or lag >= n:
-        raise ValueError(
-            "Lag hors limites."
-        )
+        raise ValueError("Lag hors limites.")
 
-    mean = sum(series) / n
+    mean = math.fsum(series) / n
 
     centered = [
         float(value) - mean
         for value in series
     ]
 
-    denominator = sum(
-        value * value
-        for value in centered
+    denominator = math.fsum(
+        value * value for value in centered
     )
 
     if denominator <= 0.0:
         return 0.0
 
-    numerator = sum(
+    numerator = math.fsum(
         centered[t] * centered[t + lag]
         for t in range(n - lag)
     )
@@ -1426,11 +1131,9 @@ def estimate_decorrelation_lag(
     max_lag: int | None = None,
 ) -> int:
     """
-    Estimation simple du premier lag dont l'autocorrélation
-    absolue passe sous le seuil.
-
-    Ce résultat est un indicateur diagnostique, pas une
-    estimation universelle du temps de mélange.
+    Premier lag dont l'autocorrélation absolue passe sous
+    le seuil. Indicateur diagnostique, pas temps de mélange
+    universel.
     """
 
     n = len(series)
@@ -1443,14 +1146,14 @@ def estimate_decorrelation_lag(
     if max_lag is None:
         max_lag = max(1, n // 4)
 
+    if max_lag < 1:
+        raise ValueError("max_lag doit être positif.")
+
     max_lag = min(max_lag, n - 1)
 
     for lag in range(1, max_lag + 1):
 
-        rho = autocorrelation(
-            series,
-            lag,
-        )
+        rho = autocorrelation(series, lag)
 
         if abs(rho) <= threshold:
             return lag
@@ -1472,10 +1175,7 @@ def circular_shift_series(
 
     shift = shift % n
 
-    return (
-        list(series[shift:])
-        + list(series[:shift])
-    )
+    return list(series[shift:]) + list(series[:shift])
 
 
 def valid_circular_shifts(
@@ -1484,14 +1184,10 @@ def valid_circular_shifts(
 ) -> List[int]:
 
     if n < 2:
-        raise ValueError(
-            "Série trop courte."
-        )
+        raise ValueError("Série trop courte.")
 
     if min_shift < 1:
-        raise ValueError(
-            "min_shift doit être positif."
-        )
+        raise ValueError("min_shift doit être positif.")
 
     return [
         shift
@@ -1518,14 +1214,12 @@ def monte_carlo_surrogate_test(
     """
     Test empirique par décalages circulaires de la cible.
 
-    Hypothèse nulle :
+    H0 :
         l'association temporelle entre capteurs et cible
         peut être détruite par décalage circulaire.
 
-    Chaque surrogate conserve exactement :
-        - les valeurs marginales de la cible ;
-        - son spectre discret ;
-        - son autocorrélation circulaire.
+    Chaque surrogate conserve les valeurs marginales et
+    le spectre discret de la cible.
 
     La validité inférentielle dépend de la stationnarité
     et de l'adéquation du mécanisme de décalage à H0.
@@ -1534,23 +1228,15 @@ def monte_carlo_surrogate_test(
     T = len(target_data)
 
     if T < 3:
-        raise ValueError(
-            "Série cible trop courte."
-        )
+        raise ValueError("Série cible trop courte.")
 
     if n_surrogates < 1:
-        raise ValueError(
-            "n_surrogates doit être positif."
-        )
+        raise ValueError("n_surrogates doit être positif.")
 
     if not 0.0 < alpha < 1.0:
-        raise ValueError(
-            "alpha doit être compris entre 0 et 1."
-        )
+        raise ValueError("alpha doit être compris entre 0 et 1.")
 
-    sensor_T, sensor_dim = validate_time_series(
-        sensors_data
-    )
+    sensor_T, sensor_dim = validate_time_series(sensors_data)
 
     if sensor_T != T:
         raise ValueError(
@@ -1558,79 +1244,64 @@ def monte_carlo_surrogate_test(
             "le même nombre d'observations."
         )
 
-    for t, value in enumerate(target_data):
+    target = [float(value) for value in target_data]
 
-        if not math.isfinite(float(value)):
+    for t, value in enumerate(target):
 
+        if not math.isfinite(value):
             raise ValueError(
                 f"Cible non finie à l'instant {t}."
             )
 
     if len(delta_V) != len(sensor_blocks):
-
         raise ValueError(
             "Il faut un volume élémentaire par bloc de capteurs."
         )
 
-    # Estimation diagnostique du temps de décorrélation.
+    validate_sensor_blocks(
+        sensor_blocks,
+        [],
+        sensor_dim + 1,
+    ) if False else None
+
     decorrelation_lags = [
         estimate_decorrelation_lag(
-            [
-                float(row[j])
-                for row in sensors_data
-            ]
+            [float(row[j]) for row in sensors_data]
         )
         for j in range(sensor_dim)
     ]
 
-    target_decorrelation = estimate_decorrelation_lag(
-        target_data
-    )
+    target_decorrelation = estimate_decorrelation_lag(target)
 
     estimated_lag = max(
         decorrelation_lags + [target_decorrelation]
     )
 
     if min_shift is None:
-        min_shift = max(
-            1,
-            2 * estimated_lag,
-        )
+        min_shift = max(1, 2 * estimated_lag)
 
     if min_shift < estimated_lag:
-
         raise ValueError(
             f"Décalage minimal insuffisant : "
             f"min_shift={min_shift}, "
             f"lag diagnostique={estimated_lag}."
         )
 
-    shifts_available = valid_circular_shifts(
-        T,
-        min_shift,
-    )
+    shifts_available = valid_circular_shifts(T, min_shift)
 
     if len(shifts_available) < n_surrogates:
-
         raise ValueError(
             f"Nombre de décalages uniques insuffisant : "
             f"{len(shifts_available)} disponibles, "
             f"{n_surrogates} demandés."
         )
 
-    # --------------------------------------------------------
-    # DONNÉES OBSERVÉES
-    # --------------------------------------------------------
-
     data_observed = [
-        list(map(float, sensors_data[t]))
-        + [float(target_data[t])]
+        list(map(float, sensors_data[t])) + [target[t]]
         for t in range(T)
     ]
 
-    covariance_observed = sample_covariance(
-        data_observed
-    )
+    covariance_observed = sample_covariance(data_observed)
 
     target_index = [sensor_dim]
 
@@ -1641,22 +1312,13 @@ def monte_carlo_surrogate_test(
         rel_tol=rel_tol,
     )
 
-    phi_observed = (
-        allocator_observed.compute_shapley_values()
-    )
-
-    information_observed = sum(
-        phi_observed
-    )
+    phi_observed = allocator_observed.compute_shapley_values()
+    information_observed = math.fsum(phi_observed)
 
     volume_observed, _, _ = compute_effective_volume(
         phi_observed,
         delta_V,
     )
-
-    # --------------------------------------------------------
-    # SURROGATES
-    # --------------------------------------------------------
 
     rng = random.Random(seed)
 
@@ -1669,20 +1331,14 @@ def monte_carlo_surrogate_test(
 
     for shift in selected_shifts:
 
-        shifted_target = circular_shift_series(
-            target_data,
-            shift,
-        )
+        shifted_target = circular_shift_series(target, shift)
 
         data_null = [
-            list(map(float, sensors_data[t]))
-            + [float(shifted_target[t])]
+            list(map(float, sensors_data[t])) + [shifted_target[t]]
             for t in range(T)
         ]
 
-        covariance_null = sample_covariance(
-            data_null
-        )
+        covariance_null = sample_covariance(data_null)
 
         allocator_null = GaussianShapleyAllocator(
             covariance_null,
@@ -1695,13 +1351,7 @@ def monte_carlo_surrogate_test(
             tuple(range(len(sensor_blocks)))
         )
 
-        null_information.append(
-            null_value
-        )
-
-    # --------------------------------------------------------
-    # P-VALEUR EMPIRIQUE
-    # --------------------------------------------------------
+        null_information.append(null_value)
 
     count_greater = sum(
         value >= information_observed
@@ -1714,10 +1364,7 @@ def monte_carlo_surrogate_test(
         n_surrogates + 1.0
     )
 
-    mean_null = (
-        sum(null_information)
-        / len(null_information)
-    )
+    mean_null = math.fsum(null_information) / len(null_information)
 
     return {
         "I_observed": information_observed,
@@ -1729,9 +1376,7 @@ def monte_carlo_surrogate_test(
         "h0_rejected": float(p_value < alpha),
         "n_surrogates": float(n_surrogates),
         "min_shift": float(min_shift),
-        "estimated_decorrelation_lag": float(
-            estimated_lag
-        ),
+        "estimated_decorrelation_lag": float(estimated_lag),
     }
 
 
@@ -1750,28 +1395,19 @@ def run_audit() -> None:
     # TEST 1 : JACOBI
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 1] Diagonalisation et reconstruction spectrale"
-    )
+    print("\n[TEST 1] Diagonalisation et reconstruction spectrale")
 
     rng = random.Random(7)
-
     dim = 8
 
     M = [
-        [
-            rng.gauss(0.0, 1.0)
-            for _ in range(dim)
-        ]
+        [rng.gauss(0.0, 1.0) for _ in range(dim)]
         for _ in range(dim)
     ]
 
     A = [
         [
-            sum(
-                M[r][k] * M[c][k]
-                for k in range(dim)
-            )
+            math.fsum(M[r][k] * M[c][k] for k in range(dim))
             + (1.0 if r == c else 0.0)
             for c in range(dim)
         ]
@@ -1789,42 +1425,25 @@ def run_audit() -> None:
     ]
 
     reconstructed = mat_mul(
-        mat_mul(
-            eigenvectors,
-            D,
-        ),
+        mat_mul(eigenvectors, D),
         transpose(eigenvectors),
     )
 
     reconstruction_error = frobenius_norm(
-        matrix_difference(
-            reconstructed,
-            A,
-        )
+        matrix_difference(reconstructed, A)
     )
 
     assert reconstruction_error < 1e-10
 
-    print(
-        f"  Dimension : {dim} x {dim}"
-    )
-
-    print(
-        f"  Erreur de reconstruction : "
-        f"{reconstruction_error:.3e}"
-    )
-
-    print(
-        "  OK — Reconstruction spectrale."
-    )
+    print(f"  Dimension : {dim} x {dim}")
+    print(f"  Erreur de reconstruction : {reconstruction_error:.3e}")
+    print("  OK — Reconstruction spectrale.")
 
     # --------------------------------------------------------
     # TEST 2 : COVARIANCE INVALIDE
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 2] Rejet d'une covariance non PSD"
-    )
+    print("\n[TEST 2] Rejet d'une covariance non PSD")
 
     invalid_covariance = [
         [1.0, 2.0],
@@ -1834,28 +1453,18 @@ def run_audit() -> None:
     rejected = False
 
     try:
-
-        validate_covariance(
-            invalid_covariance
-        )
-
+        validate_covariance(invalid_covariance)
     except CovarianceMatrixError:
-
         rejected = True
 
     assert rejected
-
-    print(
-        "  OK — Matrice non PSD rejetée."
-    )
+    print("  OK — Matrice non PSD rejetée.")
 
     # --------------------------------------------------------
     # TEST 3 : INFORMATION DÉTERMINISTE
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 3] Détection de dépendance déterministe"
-    )
+    print("\n[TEST 3] Détection de dépendance déterministe")
 
     covariance_deterministic = [
         [1.0, 0.0, 1.0],
@@ -1872,26 +1481,18 @@ def run_audit() -> None:
     deterministic_detected = False
 
     try:
-
         allocator_deterministic.compute_shapley_values()
-
     except DeterministicInformationError:
-
         deterministic_detected = True
 
     assert deterministic_detected
-
-    print(
-        "  OK — Divergence d'information détectée."
-    )
+    print("  OK — Divergence d'information détectée.")
 
     # --------------------------------------------------------
     # TEST 4 : REDONDANCE ET SHAPLEY
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 4] Redondance et efficacité de Shapley"
-    )
+    print("\n[TEST 4] Redondance et efficacité de Shapley")
 
     covariance_redundant = [
         [1.0, 1.0, 0.0, 0.8],
@@ -1907,109 +1508,65 @@ def run_audit() -> None:
     )
 
     phi = allocator.compute_shapley_values()
-
-    information_total = allocator.mutual_info(
-        (0, 1, 2)
-    )
+    information_total = allocator.mutual_info((0, 1, 2))
 
     assert abs(phi[0] - phi[1]) < 1e-10
+    assert abs(math.fsum(phi) - information_total) < 1e-10
 
-    assert abs(
-        sum(phi) - information_total
-    ) < 1e-10
-
-    print(
-        f"  Information totale : {information_total:.8f} bits"
-    )
-
-    print(
-        f"  Shapley : {[round(x, 8) for x in phi]}"
-    )
-
-    print(
-        "  OK — Symétrie et efficacité de Shapley."
-    )
+    print(f"  Information totale : {information_total:.8f} bits")
+    print(f"  Shapley : {[round(x, 8) for x in phi]}")
+    print("  OK — Symétrie et efficacité de Shapley.")
 
     # --------------------------------------------------------
     # TEST 5 : VOLUME EFFECTIF
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 5] Calcul du volume effectif"
-    )
+    print("\n[TEST 5] Calcul du volume effectif")
 
-    volume, probabilities, densities = (
-        compute_effective_volume(
-            [1.0, 1.0],
-            [1.0, 1.0],
-        )
+    volume, probabilities, densities = compute_effective_volume(
+        [1.0, 1.0],
+        [1.0, 1.0],
     )
 
     assert abs(volume - 2.0) < 1e-12
+    assert abs(math.fsum(probabilities) - 1.0) < 1e-12
 
-    assert abs(
-        sum(probabilities) - 1.0
-    ) < 1e-12
-
-    print(
-        f"  Probabilités : {probabilities}"
-    )
-
-    print(
-        f"  Densités : {densities}"
-    )
-
-    print(
-        f"  V_P : {volume:.8f} unités de volume"
-    )
-
-    print(
-        "  OK — Volume uniforme."
-    )
+    print(f"  Probabilités : {probabilities}")
+    print(f"  Densités : {densities}")
+    print(f"  V_P : {volume:.8f} unités de volume")
+    print("  OK — Volume uniforme.")
 
     # --------------------------------------------------------
-    # TEST 6 : REJET D'UNE CONTRIBUTION NÉGATIVE
+    # TEST 6 : CONTRIBUTIONS NÉGATIVES
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 6] Rejet des contributions négatives"
-    )
+    print("\n[TEST 6] Rejet des contributions négatives")
 
     negative_rejected = False
 
     try:
-
         compute_effective_volume(
             [1.0, -1e-13],
             [1.0, 1.0],
         )
-
     except ValueError:
-
         negative_rejected = True
 
     assert negative_rejected
-
-    print(
-        "  OK — Contribution négative rejetée."
-    )
+    print("  OK — Contribution négative rejetée.")
 
     # --------------------------------------------------------
     # TEST 7 : SURROGATES CIRCULAIRES
     # --------------------------------------------------------
 
-    print(
-        "\n[TEST 7] Modèle nul par décalage circulaire"
-    )
+    print("\n[TEST 7] Modèle nul par décalage circulaire")
 
     T = 1200
-
     rng_signal = random.Random(88)
 
     target = [0.0] * T
 
     for t in range(1, T):
-
         target[t] = (
             0.75 * target[t - 1]
             + rng_signal.gauss(0.0, 0.6)
@@ -2049,53 +1606,35 @@ def run_audit() -> None:
         f"{results['I_null_mean']:.6f} bits"
     )
 
-    print(
-        f"  p empirique : "
-        f"{results['p_value']:.6f}"
-    )
+    print(f"  p empirique : {results['p_value']:.6f}")
 
     print(
         f"  Lag diagnostique : "
         f"{results['estimated_decorrelation_lag']:.0f}"
     )
 
-    print(
-        f"  Décalage minimal : "
-        f"{results['min_shift']:.0f}"
-    )
+    print(f"  Décalage minimal : {results['min_shift']:.0f}")
 
-    print(
-        f"  Rejet de H0 : "
-        f"{bool(results['h0_rejected'])}"
-    )
+    print(f"  Rejet de H0 : {bool(results['h0_rejected'])}")
 
-    assert results["p_value"] >= 0.0
-    assert results["p_value"] <= 1.0
+    assert 0.0 <= results["p_value"] <= 1.0
 
-    print(
-        "  OK — Protocole Monte-Carlo exécuté."
-    )
+    print("  OK — Protocole Monte-Carlo exécuté.")
 
     # --------------------------------------------------------
     # BILAN
     # --------------------------------------------------------
 
     print("\n" + "=" * 72)
-
-    print(
-        "BILAN : LES 7 CONTRÔLES INTÉGRÉS SONT PASSÉS."
-    )
-
+    print("BILAN : LES 7 CONTRÔLES INTÉGRÉS SONT PASSÉS.")
     print(
         "Les tests valident les propriétés numériques "
         "des cas construits."
     )
-
     print(
-        "Ils ne constituent pas une validation "
-        "expérimentale du volume perceptif."
+        "Ils ne constituent pas une validation expérimentale "
+        "du volume perceptif."
     )
-
     print("=" * 72)
 
 
