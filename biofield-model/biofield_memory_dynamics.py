@@ -1,5 +1,3 @@
-
-cat > biofield_memory_dynamics.py <<'PY'
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -224,8 +222,8 @@ def run_memory_audit(
 
     uncoupled_logdet = _uncoupled_log_determinant(layers)
 
-    # Correction : cette fonction ne prend aucun argument.
-    persistent = _default_coupling_matrix()
+    # Le nombre de couches est requis par cette fonction.
+    persistent = _default_coupling_matrix(len(layers))
 
     adaptive = build_topology(
         len(layers),
@@ -387,8 +385,8 @@ class TestMemoryDynamics(unittest.TestCase):
         cls.layers = _build_layers()
         cls.logdet = _uncoupled_log_determinant(cls.layers)
 
-        # Correction : aucun argument pour cette fonction.
-        cls.persistent = _default_coupling_matrix()
+        # Le nombre de couches est requis par cette fonction.
+        cls.persistent = _default_coupling_matrix(len(cls.layers))
 
         cls.adaptive = build_topology(
             len(cls.layers),
@@ -542,4 +540,3 @@ if __name__ == "__main__":
         argv=["biofield_memory_dynamics"],
         exit=False,
     )
-PY
