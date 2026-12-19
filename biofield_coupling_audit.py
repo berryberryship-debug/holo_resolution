@@ -1,4 +1,4 @@
-cat > biofield_coupling_audit.py <<'PY'
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -37,6 +37,10 @@ from biofield_multilayer import build_five_layer_demo
 # ============================================================
 
 
+PROBABILITY_ATOL = 1.0e-10
+MATRIX_ATOL = 1.0e-12
+
+
 @dataclass(frozen=True)
 class LayerMetric:
     name: str
@@ -67,8 +71,51 @@ class CouplingAudit:
 
 
 def _readonly(array: np.ndarray) -> np.ndarray:
-    result = np.array(array, dtype=np.float64, copy=True)
-    result.setflags(write=False)
+    """
+    Retourne une copie réellement non modifiable.
+
+    setflags(write=False) seul peut être réversible lorsque
+    le tableau possède sa propre mémoire. Ici, les données
+    reposent sur un objet bytes immuable.
+    """
+    source = np.array(
+        array,
+        dtype=np.float64,
+        copy=True,
+        order="C",
+    )
+
+    immutable_buffer = source.tobytes()
+
+    result = np.frombuffer(
+        immutable_buffer,
+        dtype=np.float64,
+    ).reshape(source.shape)
+
+    return result
+
+
+def _safe_exp(value: float) -> float | None:
+    """
+    Exponentielle protégée contre les débordements.
+
+    Retourne None si le résultat ne peut pas être représenté
+    comme un flottant fini.
+    """
+    if not np.isfinite(value):
+        return None
+
+    maximum_log = float(np.log(np.finfo(np.float64).max))
+    minimum_log = float(np.log(np.nextafter(0.0, 1.0)))
+
+    if value > maximum_log or value < minimum_log:
+        return None
+
+    result = float(np.exp(value))
+
+    if not np.isfinite(result):
+        return None
+
     return result
 
 
@@ -85,13 +132,13 @@ def _weighted_layer_metric(
     par la distribution observée de la strate.
 
     Normalisation :
+
         G_normalized = G / (trace(G) / dimension)
 
     La trace de la métrique normalisée est égale
     à la dimension de la strate.
     """
 
-    # StateDistribution conserve les probabilités dans self.p.
     probabilities = np.asarray(
         state.p,
         dtype=np.float64,
@@ -109,8 +156,15 @@ def _weighted_layer_metric(
 
     number_of_cells, dimension, dimension_2 = metrics.shape
 
+    if number_of_cells == 0 or dimension == 0:
+        raise ValueError(
+            "Les métriques doivent contenir des dimensions non nulles."
+        )
+
     if dimension != dimension_2:
-        raise ValueError("Les métriques doivent être carrées.")
+        raise ValueError(
+            "Les métriques locales doivent être carrées."
+        )
 
     if probabilities.shape != (number_of_cells,):
         raise ValueError(
@@ -119,18 +173,49 @@ def _weighted_layer_metric(
         )
 
     if not np.all(np.isfinite(probabilities)):
-        raise ValueError("Probabilités non finies.")
+        raise ValueError(
+            "Probabilités non finies."
+        )
 
     if np.any(probabilities < 0.0):
-        raise ValueError("Probabilités négatives.")
+        raise ValueError(
+            "Probabilités négatives."
+        )
 
     if not np.isclose(
         np.sum(probabilities),
         1.0,
-        atol=1.0e-10,
+        atol=PROBABILITY_ATOL,
         rtol=0.0,
     ):
-        raise ValueError("La distribution doit être normalisée.")
+        raise ValueError(
+            "La distribution doit être normalisée."
+        )
+
+    if not np.all(np.isfinite(metrics)):
+        raise ValueError(
+            "Les métriques locales contiennent des valeurs non finies."
+        )
+
+    if not np.allclose(
+        metrics,
+        np.swapaxes(metrics, 1, 2),
+        atol=MATRIX_ATOL,
+        rtol=0.0,
+    ):
+        raise ValueError(
+            "Les métriques locales doivent être symétriques."
+        )
+
+    # Vérification SPD de chaque métrique locale.
+    for index, local_metric in enumerate(metrics):
+        try:
+            np.linalg.cholesky(local_metric)
+        except np.linalg.LinAlgError as error:
+            raise ValueError(
+                f"Métrique locale non SPD dans "
+                f"{manifold.manifold_id}, cellule {index}."
+            ) from error
 
     representative = np.einsum(
         "n,nij->ij",
@@ -145,9 +230,16 @@ def _weighted_layer_metric(
     trace = float(np.trace(representative))
 
     if not np.isfinite(trace) or trace <= 0.0:
-        raise ValueError("Trace métrique invalide.")
+        raise ValueError(
+            "Trace métrique invalide."
+        )
 
     normalized = representative / (trace / dimension)
+
+    if not np.all(np.isfinite(normalized)):
+        raise ValueError(
+            "La métrique normalisée contient des valeurs non finies."
+        )
 
     try:
         cholesky = np.linalg.cholesky(normalized)
@@ -158,7 +250,7 @@ def _weighted_layer_metric(
         ) from error
 
     return LayerMetric(
-        name=manifold.manifold_id,
+        name=str(manifold.manifold_id),
         dimension=dimension,
         normalized_metric=_readonly(normalized),
         cholesky=_readonly(cholesky),
@@ -172,6 +264,11 @@ def _build_layers() -> tuple[LayerMetric, ...]:
     if len(demo.manifolds) != len(demo.states_observed):
         raise ValueError(
             "Le nombre de strates et de distributions diffère."
+        )
+
+    if len(demo.manifolds) == 0:
+        raise ValueError(
+            "Aucune strate disponible."
         )
 
     return tuple(
@@ -199,6 +296,16 @@ def _default_coupling_matrix(
     Ces coefficients ne sont pas des mesures empiriques.
     """
 
+    if not isinstance(number_of_layers, (int, np.integer)):
+        raise TypeError(
+            "Le nombre de strates doit être un entier."
+        )
+
+    if number_of_layers <= 0:
+        raise ValueError(
+            "Le nombre de strates doit être positif."
+        )
+
     matrix = np.zeros(
         (number_of_layers, number_of_layers),
         dtype=np.float64,
@@ -211,6 +318,59 @@ def _default_coupling_matrix(
     for index in range(number_of_layers - 2):
         matrix[index, index + 2] = 0.04
         matrix[index + 2, index] = 0.04
+
+    return matrix
+
+
+def _validate_coupling_matrix(
+    coupling_matrix: np.ndarray,
+    number_of_layers: int,
+) -> np.ndarray:
+    matrix = np.asarray(
+        coupling_matrix,
+        dtype=np.float64,
+    )
+
+    expected_shape = (
+        number_of_layers,
+        number_of_layers,
+    )
+
+    if matrix.shape != expected_shape:
+        raise ValueError(
+            f"Matrice de couplage de forme invalide : "
+            f"{matrix.shape}, attendu {expected_shape}."
+        )
+
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError(
+            "Coefficients de couplage non finis."
+        )
+
+    if not np.allclose(
+        matrix,
+        matrix.T,
+        atol=MATRIX_ATOL,
+        rtol=0.0,
+    ):
+        raise ValueError(
+            "La matrice de couplage doit être symétrique."
+        )
+
+    if not np.allclose(
+        np.diag(matrix),
+        0.0,
+        atol=MATRIX_ATOL,
+        rtol=0.0,
+    ):
+        raise ValueError(
+            "La diagonale des couplages doit être nulle."
+        )
+
+    if np.any(matrix < 0.0):
+        raise ValueError(
+            "Les coefficients de couplage doivent être positifs ou nuls."
+        )
 
     return matrix
 
@@ -241,47 +401,60 @@ def _assemble_global_metric(
 
     if not np.isfinite(strength) or strength < 0.0:
         raise ValueError(
-            "La force de couplage doit être positive."
+            "La force de couplage doit être positive ou nulle."
         )
 
     number_of_layers = len(layers)
 
-    if coupling_matrix.shape != (
-        number_of_layers,
-        number_of_layers,
-    ):
+    if number_of_layers == 0:
         raise ValueError(
-            "Matrice de couplage de forme invalide."
+            "Au moins une strate est nécessaire."
         )
 
-    if not np.all(np.isfinite(coupling_matrix)):
-        raise ValueError(
-            "Coefficients de couplage non finis."
-        )
-
-    if not np.allclose(
+    coupling = _validate_coupling_matrix(
         coupling_matrix,
-        coupling_matrix.T,
-        atol=1.0e-12,
-        rtol=0.0,
-    ):
-        raise ValueError(
-            "La matrice de couplage doit être symétrique."
+        number_of_layers,
+    )
+
+    dimensions = []
+
+    for layer in layers:
+        if layer.dimension <= 0:
+            raise ValueError(
+                f"Dimension invalide pour la strate {layer.name}."
+            )
+
+        expected_shape = (
+            layer.dimension,
+            layer.dimension,
         )
 
-    if not np.allclose(
-        np.diag(coupling_matrix),
-        0.0,
-        atol=1.0e-12,
-        rtol=0.0,
-    ):
-        raise ValueError(
-            "La diagonale des couplages doit être nulle."
-        )
+        if layer.normalized_metric.shape != expected_shape:
+            raise ValueError(
+                f"Métrique de forme invalide pour {layer.name}."
+            )
 
-    dimensions = [
-        layer.dimension for layer in layers
-    ]
+        if layer.cholesky.shape != expected_shape:
+            raise ValueError(
+                f"Cholesky de forme invalide pour {layer.name}."
+            )
+
+        if not np.all(np.isfinite(layer.normalized_metric)):
+            raise ValueError(
+                f"Métrique non finie pour {layer.name}."
+            )
+
+        if not np.allclose(
+            layer.normalized_metric,
+            layer.normalized_metric.T,
+            atol=MATRIX_ATOL,
+            rtol=0.0,
+        ):
+            raise ValueError(
+                f"Métrique non symétrique pour {layer.name}."
+            )
+
+        dimensions.append(layer.dimension)
 
     offsets = np.cumsum([0] + dimensions)
     total_dimension = int(offsets[-1])
@@ -307,7 +480,7 @@ def _assemble_global_metric(
         end_i = offsets[i + 1]
 
         for j in range(i + 1, number_of_layers):
-            kappa = float(coupling_matrix[i, j])
+            kappa = float(coupling[i, j])
 
             if kappa == 0.0 or strength == 0.0:
                 continue
@@ -332,6 +505,11 @@ def _assemble_global_metric(
                 @ q
                 @ layers[j].cholesky.T
             )
+
+            if not np.all(np.isfinite(cross_block)):
+                raise ValueError(
+                    "Débordement numérique dans un bloc croisé."
+                )
 
             global_metric[
                 start_i:end_i,
@@ -363,9 +541,31 @@ def _evaluate_strength(
         strength,
     )
 
-    metric = 0.5 * (metric + metric.T)
+    metric = 0.5 * (
+        metric + metric.T
+    )
 
-    eigenvalues = np.linalg.eigvalsh(metric)
+    try:
+        eigenvalues = np.linalg.eigvalsh(metric)
+    except np.linalg.LinAlgError:
+        return CouplingResult(
+            strength=float(strength),
+            positive_definite=False,
+            minimum_eigenvalue=float("nan"),
+            log_determinant=None,
+            normalized_volume=None,
+            volume_ratio=None,
+        )
+
+    if not np.all(np.isfinite(eigenvalues)):
+        return CouplingResult(
+            strength=float(strength),
+            positive_definite=False,
+            minimum_eigenvalue=float("nan"),
+            log_determinant=None,
+            normalized_volume=None,
+            volume_ratio=None,
+        )
 
     minimum_eigenvalue = float(
         np.min(eigenvalues)
@@ -401,16 +601,14 @@ def _evaluate_strength(
 
     log_determinant = float(log_determinant)
 
-    volume = float(
-        np.exp(0.5 * log_determinant)
+    volume = _safe_exp(
+        0.5 * log_determinant
     )
 
-    ratio = float(
-        np.exp(
-            0.5 * (
-                log_determinant
-                - uncoupled_log_determinant
-            )
+    ratio = _safe_exp(
+        0.5 * (
+            log_determinant
+            - uncoupled_log_determinant
         )
     )
 
@@ -433,6 +631,11 @@ def _uncoupled_log_determinant(
         log(det(G)) = somme_i log(det(G_i))
     """
 
+    if len(layers) == 0:
+        raise ValueError(
+            "Aucune strate disponible."
+        )
+
     total = 0.0
 
     for layer in layers:
@@ -447,7 +650,12 @@ def _uncoupled_log_determinant(
 
         total += float(logdet)
 
-    return total
+    if not np.isfinite(total):
+        raise ValueError(
+            "Log-déterminant global non fini."
+        )
+
+    return float(total)
 
 
 # ============================================================
@@ -465,10 +673,22 @@ def _find_maximum_positive_strength(
 
     Le résultat est une approximation numérique,
     et non une borne analytique universelle.
+
+    La dichotomie repose sur le fait que la métrique
+    suit une trajectoire affine G(s) = G0 + sC.
+    L'intersection de cette trajectoire avec le cône
+    des matrices définies positives est un intervalle.
+
+    Si aucune perte de définie-positivité n'est détectée
+    dans la plage explorée, la fonction retourne la dernière
+    force testée comme borne inférieure exploratoire.
     """
 
     low = 0.0
     high = 1.0
+
+    # Recherche d'une borne supérieure non SPD.
+    bracket_found = False
 
     for _ in range(60):
         result = _evaluate_strength(
@@ -479,16 +699,24 @@ def _find_maximum_positive_strength(
         )
 
         if not result.positive_definite:
+            bracket_found = True
             break
 
         low = high
-        high *= 2.0
 
-    else:
+        next_high = high * 2.0
+
+        if not np.isfinite(next_high):
+            break
+
+        high = next_high
+
+    if not bracket_found:
         return float(low)
 
+    # Raffinement par dichotomie.
     for _ in range(70):
-        middle = 0.5 * (low + high)
+        middle = low + 0.5 * (high - low)
 
         result = _evaluate_strength(
             layers,
@@ -521,9 +749,14 @@ def run_coupling_audit() -> CouplingAudit:
         layers
     )
 
-    uncoupled_volume = float(
-        np.exp(0.5 * uncoupled_logdet)
+    uncoupled_volume = _safe_exp(
+        0.5 * uncoupled_logdet
     )
+
+    if uncoupled_volume is None:
+        raise OverflowError(
+            "Le volume de référence dépasse la plage numérique."
+        )
 
     strengths = (
         0.0,
@@ -628,13 +861,13 @@ def print_coupling_report() -> CouplingAudit:
         volume_text = (
             f"{result.normalized_volume:.10f}"
             if result.normalized_volume is not None
-            else "non défini"
+            else "non représentable"
         )
 
         ratio_text = (
             f"{result.volume_ratio:.10f}"
             if result.volume_ratio is not None
-            else "non défini"
+            else "non représentable"
         )
 
         print(
@@ -795,6 +1028,35 @@ class TestGeometricCouplingAudit(unittest.TestCase):
                 -0.1,
             )
 
+    def test_negative_coupling_coefficient_is_rejected(self):
+        layers = _build_layers()
+
+        coupling = _default_coupling_matrix(
+            len(layers)
+        )
+
+        coupling[0, 1] = -0.1
+        coupling[1, 0] = -0.1
+
+        with self.assertRaises(ValueError):
+            _assemble_global_metric(
+                layers,
+                coupling,
+                1.0,
+            )
+
+    def test_coupling_matrix_is_immutable(self):
+        audit = run_coupling_audit()
+
+        with self.assertRaises(ValueError):
+            audit.coupling_matrix[0, 1] = 0.5
+
+    def test_layer_metric_is_immutable(self):
+        layer = _build_layers()[0]
+
+        with self.assertRaises(ValueError):
+            layer.normalized_metric[0, 0] = 0.0
+
 
 if __name__ == "__main__":
     print_coupling_report()
@@ -804,5 +1066,5 @@ if __name__ == "__main__":
     unittest.main(
         argv=["biofield_coupling_audit"],
         exit=False,
+        verbosity=2,
     )
-PY
