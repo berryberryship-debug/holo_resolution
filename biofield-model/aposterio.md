@@ -1,0 +1,4 @@
+Toutefois, une frontière magnétique ne constitue pas une frontière biologique démontrée de la mémoire. Les champs magnétiques mesurés par MEG sont associés aux courants neuronaux, mais ne démontrent ni un stockage magnétique de la mémoire ni l'existence d'un volume informationnel extracérébral.
+La prochaine étape consiste à articuler les métriques géométriques du modèle avec des trajectoires d'états neuronaux estimées à partir de données EEG, MEG et d'imagerie fonctionnelle.
+Question centrale : peut-on caractériser la géométrie volumétrique de l'organisation mémorielle à partir de la distribution, de la réactivation et de la participation des populations neuronales ?
+L'objectif est de transformer une architecture mathématique exploratoire en un modèle expérimental falsifiable, tout en conservant la distinction entre représentation géométrique, observation neurophysiologique et interprétation phénoménologique.
