@@ -1,16 +1,11 @@
-cd /storage/emulated/0/Download/biofield_model
-cat > biofield_magnetic_boundary.py <<'PY'
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-
 """
 BIOFIELD MODEL — FRONTIÈRE MAGNÉTIQUE OPÉRATIONNELLE
 
-Version Python native : aucune lecture CSV.
-
-Les mesures sont représentées par des objets MagneticMeasurement.
-Le module estime le franchissement d'un seuil magnétique sur chaque rayon,
-puis permet de prolonger géométriquement la frontière d'une distance donnée.
+Estimation du franchissement d'un seuil magnétique sur plusieurs
+directions radiales et prolongement géométrique paramétrable.
 
 Unités :
 - coordonnées : mètres
@@ -18,16 +13,19 @@ Unités :
 - seuil : teslas
 - extension : mètres
 
-L'extension géométrique ne démontre pas la présence d'information au-delà
-de la frontière magnétique.
+Limite :
+Le prolongement géométrique ne démontre pas une présence
+d'information au-delà de la frontière magnétique.
 """
 
 from __future__ import annotations
 
+import csv
 import math
 import unittest
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable
 
 
@@ -36,8 +34,6 @@ EPSILON = 1e-10
 
 @dataclass(frozen=True)
 class MagneticMeasurement:
-    """Une mesure magnétique en un point de l'espace."""
-
     ray_id: str
     x_m: float
     y_m: float
@@ -46,7 +42,7 @@ class MagneticMeasurement:
     by_t: float
     bz_t: float
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.ray_id.strip():
             raise ValueError("ray_id ne peut pas être vide.")
 
@@ -58,7 +54,7 @@ class MagneticMeasurement:
         if not all(math.isfinite(v) for v in values):
             raise ValueError("Toutes les valeurs doivent être finies.")
 
-        if self.radius_m <= 0:
+        if self.radius_m <= 0.0:
             raise ValueError("La position doit être à distance positive.")
 
     @property
@@ -76,8 +72,6 @@ class MagneticMeasurement:
 
 @dataclass(frozen=True)
 class MagneticBoundaryPoint:
-    """Point estimé de franchissement du seuil magnétique."""
-
     ray_id: str
     x_m: float
     y_m: float
@@ -88,8 +82,6 @@ class MagneticBoundaryPoint:
 
 @dataclass(frozen=True)
 class ExtendedBoundaryPoint:
-    """Point obtenu après extension radiale de la frontière."""
-
     ray_id: str
     x_m: float
     y_m: float
@@ -98,21 +90,19 @@ class ExtendedBoundaryPoint:
     extension_m: float
 
 
-def validate_threshold(threshold_t: float) -> None:
-    if not math.isfinite(threshold_t) or threshold_t <= 0:
+def _validate_threshold(threshold_t: float) -> None:
+    if not math.isfinite(threshold_t) or threshold_t <= 0.0:
         raise ValueError("Le seuil doit être fini et positif.")
 
 
-def validate_depth(depth_m: float) -> None:
-    if not math.isfinite(depth_m) or depth_m <= 0:
+def _validate_depth(depth_m: float) -> None:
+    if not math.isfinite(depth_m) or depth_m <= 0.0:
         raise ValueError("La profondeur doit être finie et positive.")
 
 
-def validate_collinear_ray(
+def _validate_collinear_ray(
     measurements: list[MagneticMeasurement],
 ) -> None:
-    """Vérifie que les mesures appartiennent à une même direction radiale."""
-
     if len(measurements) < 2:
         raise ValueError("Chaque rayon exige au moins deux mesures.")
 
@@ -134,16 +124,15 @@ def validate_collinear_ray(
 
         if alignment < 1.0 - EPSILON:
             raise ValueError(
-                f"Rayon {point.ray_id} : mesures non colinéaires."
+                f"Rayon {point.ray_id}: mesures non colinéaires."
             )
 
 
-def interpolate_crossing(
+def _interpolate_crossing(
     first: MagneticMeasurement,
     second: MagneticMeasurement,
     threshold_t: float,
 ) -> MagneticBoundaryPoint:
-    """Interpolation linéaire entre deux mesures encadrant le seuil."""
 
     b1 = first.field_magnitude_t
     b2 = second.field_magnitude_t
@@ -173,13 +162,12 @@ def estimate_ray_boundary(
     measurements: Iterable[MagneticMeasurement],
     threshold_t: float,
 ) -> MagneticBoundaryPoint:
-    """Estime un unique franchissement décroissant du seuil sur un rayon."""
 
-    validate_threshold(threshold_t)
+    _validate_threshold(threshold_t)
 
     points = sorted(
         measurements,
-        key=lambda point: point.radius_m,
+        key=lambda item: item.radius_m,
     )
 
     if len(points) < 2:
@@ -190,24 +178,20 @@ def estimate_ray_boundary(
     if len(ray_ids) != 1:
         raise ValueError("Les mesures doivent appartenir à un seul rayon.")
 
-    validate_collinear_ray(points)
+    _validate_collinear_ray(points)
 
-    magnitudes = [
-        point.field_magnitude_t for point in points
-    ]
+    magnitudes = [p.field_magnitude_t for p in points]
+    candidates: list[MagneticBoundaryPoint] = []
 
-    candidates = []
-
-    for index in range(len(points) - 1):
-        first = points[index]
-        second = points[index + 1]
-
-        b1 = magnitudes[index]
-        b2 = magnitudes[index + 1]
-
+    for first, second, b1, b2 in zip(
+        points[:-1],
+        points[1:],
+        magnitudes[:-1],
+        magnitudes[1:],
+    ):
         if b1 > threshold_t and b2 < threshold_t:
             candidates.append(
-                interpolate_crossing(first, second, threshold_t)
+                _interpolate_crossing(first, second, threshold_t)
             )
 
         elif b1 < threshold_t and b2 > threshold_t:
@@ -235,13 +219,13 @@ def estimate_ray_boundary(
                 )
             else:
                 raise ValueError(
-                    "Mesure au seuil sans encadrement décroissant non ambigu."
+                    "Mesure au seuil sans encadrement décroissant."
                 )
 
     if len(candidates) != 1:
         raise ValueError(
-            "Un unique franchissement décroissant est requis. "
-            f"Nombre trouvé : {len(candidates)}."
+            "Un unique franchissement décroissant est requis; "
+            f"{len(candidates)} trouvé(s)."
         )
 
     return candidates[0]
@@ -251,9 +235,8 @@ def estimate_boundaries(
     measurements: Iterable[MagneticMeasurement],
     threshold_t: float,
 ) -> list[MagneticBoundaryPoint]:
-    """Estime une frontière ponctuelle pour chaque rayon."""
 
-    validate_threshold(threshold_t)
+    _validate_threshold(threshold_t)
 
     grouped: dict[str, list[MagneticMeasurement]] = {}
 
@@ -273,14 +256,8 @@ def extend_boundary(
     boundaries: Iterable[MagneticBoundaryPoint],
     depth_m: float = 1.0,
 ) -> list[ExtendedBoundaryPoint]:
-    """
-    Prolonge chaque point radialement au-delà de la frontière.
 
-    depth_m est une extension géométrique, non une mesure physique
-    de la portée du champ ou de la distribution informationnelle.
-    """
-
-    validate_depth(depth_m)
+    _validate_depth(depth_m)
 
     points = list(boundaries)
 
@@ -309,85 +286,53 @@ def extend_boundary(
     return extended
 
 
-# ---------------------------------------------------------------------
-# EXEMPLE PYTHON NATIF — DONNÉES SYNTHÉTIQUES
-# ---------------------------------------------------------------------
+def load_measurements_csv(
+    path: str | Path,
+) -> list[MagneticMeasurement]:
 
-def example_measurements() -> list[MagneticMeasurement]:
-    """
-    Exemple de trois mesures sur un rayon.
+    required = {
+        "ray_id", "x_m", "y_m", "z_m",
+        "bx_t", "by_t", "bz_t",
+    }
 
-    Les valeurs sont synthétiques et ne représentent pas une mesure
-    expérimentale du champ magnétique humain.
-    """
+    measurements = []
 
-    return [
-        MagneticMeasurement(
-            ray_id="R1",
-            x_m=0.10, y_m=0.0, z_m=0.0,
-            bx_t=3e-12, by_t=0.0, bz_t=0.0,
-        ),
-        MagneticMeasurement(
-            ray_id="R1",
-            x_m=0.20, y_m=0.0, z_m=0.0,
-            bx_t=2e-12, by_t=0.0, bz_t=0.0,
-        ),
-        MagneticMeasurement(
-            ray_id="R1",
-            x_m=0.30, y_m=0.0, z_m=0.0,
-            bx_t=1e-12, by_t=0.0, bz_t=0.0,
-        ),
-    ]
+    with open(path, "r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
 
+        if reader.fieldnames is None:
+            raise ValueError("Le CSV ne contient pas d'en-tête.")
 
-def main() -> None:
-    print("=" * 72)
-    print("BIOFIELD MODEL — FRONTIÈRE MAGNÉTIQUE")
-    print("VERSION PYTHON NATIVE")
-    print("=" * 72)
+        missing = required - set(reader.fieldnames)
 
-    measurements = example_measurements()
+        if missing:
+            raise ValueError(
+                "Colonnes manquantes : " + ", ".join(sorted(missing))
+            )
 
-    # Seuil illustratif uniquement.
-    threshold_t = 1.5e-12
+        for line_number, row in enumerate(reader, start=2):
+            try:
+                measurements.append(
+                    MagneticMeasurement(
+                        ray_id=row["ray_id"],
+                        x_m=float(row["x_m"]),
+                        y_m=float(row["y_m"]),
+                        z_m=float(row["z_m"]),
+                        bx_t=float(row["bx_t"]),
+                        by_t=float(row["by_t"]),
+                        bz_t=float(row["bz_t"]),
+                    )
+                )
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Erreur CSV à la ligne {line_number}: {error}"
+                ) from error
 
-    boundaries = estimate_boundaries(
-        measurements,
-        threshold_t,
-    )
+    if not measurements:
+        raise ValueError("Le CSV ne contient aucune mesure.")
 
-    extended = extend_boundary(
-        boundaries,
-        depth_m=1.0,
-    )
+    return measurements
 
-    print("\nDONNÉES SYNTHÉTIQUES")
-    print(f"Nombre de mesures : {len(measurements)}")
-    print(f"Seuil illustratif : {threshold_t:.3e} T")
-
-    print("\nFRONTIÈRE ESTIMÉE")
-
-    for point in boundaries:
-        print(f"Rayon : {point.ray_id}")
-        print(f"Distance : {point.radius_m:.6f} m")
-        print(f"Coordonnées : ({point.x_m:.6f}, "
-              f"{point.y_m:.6f}, {point.z_m:.6f}) m")
-
-    print("\nEXTENSION GÉOMÉTRIQUE")
-
-    for point in extended:
-        print(f"Extension : {point.extension_m:.3f} m")
-        print(f"Rayon prolongé : {point.radius_m:.6f} m")
-
-    print("\nATTENTION")
-    print("Exemple synthétique : aucune mesure humaine réelle.")
-    print("Le seuil doit provenir d'un protocole instrumental.")
-    print("L'extension ne prouve pas une présence informationnelle.")
-
-
-# ---------------------------------------------------------------------
-# TESTS UNITAIRES
-# ---------------------------------------------------------------------
 
 def synthetic_ray(
     ray_id="R1",
@@ -419,20 +364,20 @@ class TestMagneticBoundary(unittest.TestCase):
         point = MagneticMeasurement("A", 0.3, 0.4, 0, 1, 0, 0)
         self.assertAlmostEqual(point.radius_m, 0.5)
 
-    def test_03_interpolation(self):
+    def test_03_linear_interpolation(self):
         result = estimate_ray_boundary(synthetic_ray(), 1.5e-12)
         self.assertAlmostEqual(result.radius_m, 0.25)
 
-    def test_04_threshold(self):
+    def test_04_boundary_threshold(self):
         result = estimate_ray_boundary(synthetic_ray(), 1.5e-12)
         self.assertEqual(result.threshold_t, 1.5e-12)
 
-    def test_05_coordinates(self):
+    def test_05_boundary_direction(self):
         result = estimate_ray_boundary(synthetic_ray(), 1.5e-12)
         self.assertAlmostEqual(result.x_m, 0.25)
         self.assertAlmostEqual(result.y_m, 0.0)
 
-    def test_06_extension_radius(self):
+    def test_06_extension_one_metre(self):
         boundary = estimate_ray_boundary(synthetic_ray(), 1.5e-12)
         result = extend_boundary([boundary], 1.0)
         self.assertAlmostEqual(result[0].radius_m, 1.25)
@@ -444,10 +389,7 @@ class TestMagneticBoundary(unittest.TestCase):
 
     def test_08_multiple_rays(self):
         ray1 = synthetic_ray("R1")
-        ray2 = synthetic_ray(
-            "R2",
-            direction=(0.0, 1.0, 0.0),
-        )
+        ray2 = synthetic_ray("R2", direction=(0.0, 1.0, 0.0))
         result = estimate_boundaries(ray1 + ray2, 1.5e-12)
         self.assertEqual(len(result), 2)
 
@@ -469,10 +411,7 @@ class TestMagneticBoundary(unittest.TestCase):
     def test_11_non_collinear_ray(self):
         points = synthetic_ray()
         points.append(
-            MagneticMeasurement(
-                "R1", 0.0, 0.4, 0.0,
-                0.5e-12, 0.0, 0.0,
-            )
+            MagneticMeasurement("R1", 0.0, 0.4, 0.0, 0.5e-12, 0, 0)
         )
         with self.assertRaises(ValueError):
             estimate_ray_boundary(points, 1.5e-12)
@@ -486,7 +425,7 @@ class TestMagneticBoundary(unittest.TestCase):
         with self.assertRaises(ValueError):
             extend_boundary([boundary], 0.0)
 
-    def test_14_exact_threshold(self):
+    def test_14_exact_threshold_sample(self):
         points = synthetic_ray(
             magnitudes=(3e-12, 1.5e-12, 1e-12),
             radii=(0.1, 0.2, 0.3),
@@ -499,6 +438,26 @@ class TestMagneticBoundary(unittest.TestCase):
             extend_boundary([], 1.0)
 
 
+def main():
+    print("=" * 72)
+    print("BIOFIELD MODEL — FRONTIÈRE MAGNÉTIQUE OPÉRATIONNELLE")
+    print("=" * 72)
+    print("Exemple synthétique :")
+    measurements = synthetic_ray()
+    threshold = 1.5e-12
+    boundary = estimate_boundaries(measurements, threshold)
+    extended = extend_boundary(boundary, depth_m=1.0)
+
+    for point, extension in zip(boundary, extended):
+        print(f"Rayon : {point.ray_id}")
+        print(f"Seuil : {point.threshold_t:.3e} T")
+        print(f"Frontière : {point.radius_m:.4f} m")
+        print(f"Extension géométrique : {extension.radius_m:.4f} m")
+
+    print()
+    print("Données synthétiques uniquement.")
+    print("L'extension ne démontre aucune présence informationnelle.")
+
+
 if __name__ == "__main__":
     main()
-PY
