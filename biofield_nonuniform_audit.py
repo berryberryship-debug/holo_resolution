@@ -1,5 +1,4 @@
 
-cat > biofield_nonuniform_audit.py <<'PY'
 #!/usr/bin/env python3
 """
 BIOFIELD MODEL — AUDIT GÉOMÉTRIQUE NON UNIFORME
@@ -378,4 +377,3 @@ def run_audit():
 
 if __name__ == "__main__":
     run_audit()
-PY
