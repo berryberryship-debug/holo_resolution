@@ -3,41 +3,26 @@
 """
 BIOFIELD MODEL — ESTIMATEUR DU VOLUME PERCEPTIF EFFECTIF
 
-Fichier : biofield_percepton_estimator.py
 Auteur : Xioranne Lessard
 Statut : prototype mathématique exploratoire
 
-CHAÎNE DE CALCUL
-    covariance empirique
-        -> information mutuelle gaussienne
-        -> allocation de Shapley
-        -> densité informationnelle discrète
-        -> volume perceptif effectif V_P
+Chaîne :
+covariance empirique
+-> information mutuelle gaussienne
+-> allocation de Shapley
+-> densité informationnelle discrète
+-> volume perceptif effectif V_P
 
-CONTRÔLES
-    - validation des matrices et covariances ;
-    - diagonalisation de Jacobi ;
-    - contrôle de reconstruction spectrale ;
-    - contrôle de semi-définie positivité ;
-    - gestion du rang spectral effectif ;
-    - détection des dépendances déterministes ;
-    - information mutuelle sur le support propre de la cible ;
-    - efficacité et positivité de Shapley ;
-    - validation des volumes élémentaires ;
-    - surrogates par décalages circulaires ;
-    - p-valeur empirique Monte-Carlo.
+Dépendances : bibliothèque standard Python uniquement.
 
-DÉPENDANCES
-    Bibliothèque standard Python uniquement.
-
-LIMITES
-    - estimateur gaussien ;
-    - Shapley exact, complexité exponentielle ;
-    - modèle nul circulaire soumis à une hypothèse de stationnarité ;
-    - les volumes physiques doivent être fournis et étalonnés
-      dans une géométrie spatiale commune ;
-    - les contributions informationnelles ne constituent pas,
-      à elles seules, une localisation physique de l'information.
+Limites :
+- estimateur gaussien ;
+- Shapley exact, complexité exponentielle ;
+- modèle nul circulaire soumis à une hypothèse de stationnarité ;
+- les volumes physiques doivent être étalonnés dans une géométrie
+  spatiale commune ;
+- les contributions informationnelles ne localisent pas, à elles
+  seules, l'information dans l'espace.
 """
 
 from __future__ import annotations
@@ -93,15 +78,13 @@ def validate_finite_matrix(
     n = len(matrix)
 
     for i, row in enumerate(matrix):
-
         if len(row) != n:
             raise CovarianceMatrixError(
-                f"{name} doit être carrée : "
-                f"ligne {i}, longueur {len(row)}, attendu {n}."
+                f"{name} doit être carrée : ligne {i}, "
+                f"longueur {len(row)}, attendu {n}."
             )
 
         for j, value in enumerate(row):
-
             if not math.isfinite(float(value)):
                 raise CovarianceMatrixError(
                     f"{name}[{i}][{j}] n'est pas fini."
@@ -125,9 +108,7 @@ def is_symmetric(
     )
 
     for i in range(n):
-
         for j in range(i + 1, n):
-
             if abs(
                 float(matrix[i][j]) - float(matrix[j][i])
             ) > tol * scale:
@@ -158,7 +139,7 @@ def frobenius_norm(
 ) -> float:
 
     return math.sqrt(
-        sum(
+        math.fsum(
             float(value) ** 2
             for row in matrix
             for value in row
@@ -173,7 +154,7 @@ def off_diagonal_norm(
     n = len(matrix)
 
     return math.sqrt(
-        sum(
+        math.fsum(
             float(matrix[i][j]) ** 2
             for i in range(n)
             for j in range(n)
@@ -208,6 +189,12 @@ def mat_mul(
     if not A or not B:
         return []
 
+    if any(len(row) != len(A[0]) for row in A):
+        raise ValueError("La matrice A est irrégulière.")
+
+    if any(len(row) != len(B[0]) for row in B):
+        raise ValueError("La matrice B est irrégulière.")
+
     if len(A[0]) != len(B):
         raise ValueError("Dimensions incompatibles pour mat_mul.")
 
@@ -215,14 +202,10 @@ def mat_mul(
     p = len(B)
     m = len(B[0])
 
-    if any(len(row) != m for row in B):
-        raise ValueError("La matrice B est irrégulière.")
-
     result = [[0.0] * m for _ in range(n)]
 
     for i in range(n):
         for k in range(p):
-
             aik = float(A[i][k])
 
             if aik == 0.0:
@@ -243,7 +226,6 @@ def mat_submatrix(
     n = len(matrix)
 
     for index in list(rows) + list(cols):
-
         if not isinstance(index, int):
             raise ValueError("Les indices doivent être entiers.")
 
@@ -264,7 +246,10 @@ def matrix_difference(
     if len(A) != len(B):
         raise ValueError("Dimensions incompatibles.")
 
-    if any(len(A[i]) != len(B[i]) for i in range(len(A))):
+    if any(
+        len(A[i]) != len(B[i])
+        for i in range(len(A))
+    ):
         raise ValueError("Dimensions incompatibles.")
 
     return [
@@ -289,11 +274,7 @@ def eigh_jacobi(
     Diagonalisation d'une matrice symétrique réelle.
 
     Les vecteurs propres sont retournés en colonnes.
-
-    Critère de convergence :
-        ||off(D)||_F <= tol * ||A||_F
-
-    La reconstruction A = V D V^T est contrôlée.
+    Contrôle de convergence et reconstruction A = V D V^T.
     """
 
     validate_symmetric_matrix(matrix, "Jacobi input")
@@ -318,16 +299,13 @@ def eigh_jacobi(
         return [0.0] * n, identity_matrix(n)
 
     stop_tol = tol * norm_A
-    converged = False
 
     for _ in range(max_sweeps):
 
         if off_diagonal_norm(D) <= stop_tol:
-            converged = True
             break
 
         for p in range(n):
-
             for q in range(p + 1, n):
 
                 apq = D[p][q]
@@ -347,7 +325,6 @@ def eigh_jacobi(
                 s = math.sin(theta)
 
                 for k in range(n):
-
                     if k == p or k == q:
                         continue
 
@@ -379,7 +356,6 @@ def eigh_jacobi(
                 D[q][p] = 0.0
 
                 for k in range(n):
-
                     vkp = V[k][p]
                     vkq = V[k][q]
 
@@ -415,7 +391,9 @@ def eigh_jacobi(
         matrix_difference(reconstructed, matrix)
     )
 
-    if reconstruction_error > EPS_RECONSTRUCTION * max(1.0, norm_A):
+    if reconstruction_error > (
+        EPS_RECONSTRUCTION * max(1.0, norm_A)
+    ):
         raise CovarianceMatrixError(
             "Échec du contrôle de reconstruction Jacobi : "
             f"erreur={reconstruction_error:.3e}."
@@ -454,7 +432,6 @@ def spectral_decomposition(
     negative_tol = 1e-10 * scale
 
     for value in eigenvalues:
-
         if value < -negative_tol:
             raise CovarianceMatrixError(
                 f"Valeur propre négative : {value:.3e}."
@@ -487,13 +464,11 @@ def pinv_and_pseudodet(
     pseudo_det = 1.0
 
     for index in support:
-
         lam = eigenvalues[index]
         pseudo_det *= lam
         inv_lam = 1.0 / lam
 
         for r in range(n):
-
             vr = V[r][index]
 
             for c in range(n):
@@ -524,10 +499,7 @@ def project_onto_support(
     eigenvectors: Sequence[Sequence[float]],
     support: Sequence[int],
 ) -> List[List[float]]:
-    """
-    Calcule U^T matrix U, où U contient les vecteurs propres
-    associés au support spectral conservé.
-    """
+    """Calcule U^T matrix U sur le support spectral conservé."""
 
     if not support:
         return []
@@ -564,29 +536,32 @@ def validate_sensor_blocks(
     occupied = set()
 
     for block_index, block in enumerate(sensor_blocks):
-
         if not block:
             raise ValueError(f"Le bloc {block_index} est vide.")
 
         for index in block:
-
             if not isinstance(index, int):
                 raise ValueError("Les indices doivent être entiers.")
 
             if index < 0 or index >= dimension:
-                raise ValueError(f"Indice capteur hors limites : {index}.")
+                raise ValueError(
+                    f"Indice capteur hors limites : {index}."
+                )
 
             if index in occupied:
-                raise ValueError(f"Indice capteur dupliqué : {index}.")
+                raise ValueError(
+                    f"Indice capteur dupliqué : {index}."
+                )
 
             occupied.add(index)
 
     target_set = set()
 
     for index in target_indices:
-
         if not isinstance(index, int):
-            raise ValueError("Les indices de cible doivent être entiers.")
+            raise ValueError(
+                "Les indices de cible doivent être entiers."
+            )
 
         if index < 0 or index >= dimension:
             raise ValueError(f"Indice cible hors limites : {index}.")
@@ -712,9 +687,10 @@ class GaussianShapleyAllocator:
             )
 
         for index in key:
-
             if index < 0 or index >= self.K:
-                raise ValueError(f"Joueur Shapley invalide : {index}.")
+                raise ValueError(
+                    f"Joueur Shapley invalide : {index}."
+                )
 
         if not key:
             return 0.0
@@ -802,14 +778,13 @@ class GaussianShapleyAllocator:
             )
 
         if ratio < 1.0:
-
             if abs(ratio - 1.0) <= 1e-10:
                 ratio = 1.0
             else:
                 raise CovarianceMatrixError(
-                    "Incohérence entropique : "
-                    "la covariance conditionnelle est supérieure "
-                    "à la covariance initiale."
+                    "Incohérence entropique : la covariance "
+                    "conditionnelle est supérieure à la covariance "
+                    "initiale."
                 )
 
         value = 0.5 * math.log2(ratio)
@@ -820,7 +795,6 @@ class GaussianShapleyAllocator:
             )
 
         self._v_cache[key] = value
-
         return value
 
     def compute_shapley_values(self) -> List[float]:
@@ -830,12 +804,10 @@ class GaussianShapleyAllocator:
         factorial_K = math.factorial(self.K)
 
         for k in range(self.K):
-
             others = [i for i in all_nodes if i != k]
             total_k = 0.0
 
             for subset_size in range(self.K):
-
                 coefficient = (
                     math.factorial(subset_size)
                     * math.factorial(self.K - subset_size - 1)
@@ -846,7 +818,6 @@ class GaussianShapleyAllocator:
                     others,
                     subset_size,
                 ):
-
                     without = self.mutual_info(subset)
                     with_player = self.mutual_info(subset + (k,))
 
@@ -871,7 +842,7 @@ class GaussianShapleyAllocator:
             phi[k] = max(0.0, total_k)
 
         total_information = self.mutual_info(tuple(all_nodes))
-        allocated_information = sum(phi)
+        allocated_information = math.fsum(phi)
 
         error = abs(allocated_information - total_information)
 
@@ -900,19 +871,11 @@ def compute_effective_volume(
     delta_V: Sequence[float],
 ) -> Tuple[float, List[float], List[float]]:
     """
-    Calcule :
+    p_k = phi_k / somme(phi)
+    rho_k = p_k / delta_V_k
+    V_P = 1 / somme(p_k² / delta_V_k)
 
-        p_k = phi_k / somme(phi)
-
-        rho_k = p_k / delta_V_k
-
-        V_P = 1 / somme(p_k² / delta_V_k)
-
-    Les delta_V doivent être des volumes physiques positifs,
-    définis dans une géométrie spatiale commune.
-
-    Retour :
-        V_P, probabilités, densités discrètes.
+    delta_V doit être fourni dans une géométrie spatiale commune.
     """
 
     if len(phi) != len(delta_V):
@@ -927,7 +890,6 @@ def compute_effective_volume(
     volumes = []
 
     for k, (p_value, volume) in enumerate(zip(phi, delta_V)):
-
         p_value = float(p_value)
         volume = float(volume)
 
@@ -1027,14 +989,12 @@ def validate_time_series(
         raise ValueError("Aucune variable détectée.")
 
     for t, row in enumerate(data):
-
         if len(row) != d:
             raise ValueError(
                 f"Dimension incohérente à l'instant {t}."
             )
 
         for j, value in enumerate(row):
-
             if not math.isfinite(float(value)):
                 raise ValueError(
                     f"Donnée non finie à ({t}, {j})."
@@ -1058,23 +1018,18 @@ def sample_covariance(
     covariance = [[0.0] * d for _ in range(d)]
 
     for t in range(T):
-
         diff = [
             float(data[t][j]) - means[j]
             for j in range(d)
         ]
 
         for i in range(d):
-
             for j in range(i, d):
                 covariance[i][j] += diff[i] * diff[j]
 
     for i in range(d):
-
         for j in range(i, d):
-
             value = covariance[i][j] / (T - 1)
-
             covariance[i][j] = value
             covariance[j][i] = value
 
@@ -1152,7 +1107,6 @@ def estimate_decorrelation_lag(
     max_lag = min(max_lag, n - 1)
 
     for lag in range(1, max_lag + 1):
-
         rho = autocorrelation(series, lag)
 
         if abs(rho) <= threshold:
@@ -1215,14 +1169,11 @@ def monte_carlo_surrogate_test(
     Test empirique par décalages circulaires de la cible.
 
     H0 :
-        l'association temporelle entre capteurs et cible
-        peut être détruite par décalage circulaire.
+    l'association temporelle entre capteurs et cible peut être
+    détruite par décalage circulaire.
 
-    Chaque surrogate conserve les valeurs marginales et
-    le spectre discret de la cible.
-
-    La validité inférentielle dépend de la stationnarité
-    et de l'adéquation du mécanisme de décalage à H0.
+    La validité inférentielle dépend de la stationnarité et de
+    l'adéquation du mécanisme de décalage à H0.
     """
 
     T = len(target_data)
@@ -1234,7 +1185,9 @@ def monte_carlo_surrogate_test(
         raise ValueError("n_surrogates doit être positif.")
 
     if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha doit être compris entre 0 et 1.")
+        raise ValueError(
+            "alpha doit être compris entre 0 et 1."
+        )
 
     sensor_T, sensor_dim = validate_time_series(sensors_data)
 
@@ -1247,7 +1200,6 @@ def monte_carlo_surrogate_test(
     target = [float(value) for value in target_data]
 
     for t, value in enumerate(target):
-
         if not math.isfinite(value):
             raise ValueError(
                 f"Cible non finie à l'instant {t}."
@@ -1258,11 +1210,18 @@ def monte_carlo_surrogate_test(
             "Il faut un volume élémentaire par bloc de capteurs."
         )
 
+    # Validation effective des blocs et de la cible.
     validate_sensor_blocks(
         sensor_blocks,
-        [],
+        [sensor_dim],
         sensor_dim + 1,
-    ) if False else None
+    )
+
+    for j, volume in enumerate(delta_V):
+        if not math.isfinite(float(volume)) or float(volume) <= 0.0:
+            raise ValueError(
+                f"delta_V[{j}] doit être positif et fini."
+            )
 
     decorrelation_lags = [
         estimate_decorrelation_lag(
@@ -1330,7 +1289,6 @@ def monte_carlo_surrogate_test(
     null_information = []
 
     for shift in selected_shifts:
-
         shifted_target = circular_shift_series(target, shift)
 
         data_null = [
@@ -1364,7 +1322,9 @@ def monte_carlo_surrogate_test(
         n_surrogates + 1.0
     )
 
-    mean_null = math.fsum(null_information) / len(null_information)
+    mean_null = (
+        math.fsum(null_information) / len(null_information)
+    )
 
     return {
         "I_observed": information_observed,
@@ -1391,9 +1351,7 @@ def run_audit() -> None:
     print("AUDIT — BIOFIELD PERCEPTON ESTIMATOR")
     print("=" * 72)
 
-    # --------------------------------------------------------
     # TEST 1 : JACOBI
-    # --------------------------------------------------------
 
     print("\n[TEST 1] Diagonalisation et reconstruction spectrale")
 
@@ -1407,8 +1365,10 @@ def run_audit() -> None:
 
     A = [
         [
-            math.fsum(M[r][k] * M[c][k] for k in range(dim))
-            + (1.0 if r == c else 0.0)
+            math.fsum(
+                M[r][k] * M[c][k]
+                for k in range(dim)
+            ) + (1.0 if r == c else 0.0)
             for c in range(dim)
         ]
         for r in range(dim)
@@ -1436,12 +1396,13 @@ def run_audit() -> None:
     assert reconstruction_error < 1e-10
 
     print(f"  Dimension : {dim} x {dim}")
-    print(f"  Erreur de reconstruction : {reconstruction_error:.3e}")
+    print(
+        f"  Erreur de reconstruction : "
+        f"{reconstruction_error:.3e}"
+    )
     print("  OK — Reconstruction spectrale.")
 
-    # --------------------------------------------------------
     # TEST 2 : COVARIANCE INVALIDE
-    # --------------------------------------------------------
 
     print("\n[TEST 2] Rejet d'une covariance non PSD")
 
@@ -1460,9 +1421,7 @@ def run_audit() -> None:
     assert rejected
     print("  OK — Matrice non PSD rejetée.")
 
-    # --------------------------------------------------------
     # TEST 3 : INFORMATION DÉTERMINISTE
-    # --------------------------------------------------------
 
     print("\n[TEST 3] Détection de dépendance déterministe")
 
@@ -1488,9 +1447,7 @@ def run_audit() -> None:
     assert deterministic_detected
     print("  OK — Divergence d'information détectée.")
 
-    # --------------------------------------------------------
     # TEST 4 : REDONDANCE ET SHAPLEY
-    # --------------------------------------------------------
 
     print("\n[TEST 4] Redondance et efficacité de Shapley")
 
@@ -1517,9 +1474,7 @@ def run_audit() -> None:
     print(f"  Shapley : {[round(x, 8) for x in phi]}")
     print("  OK — Symétrie et efficacité de Shapley.")
 
-    # --------------------------------------------------------
     # TEST 5 : VOLUME EFFECTIF
-    # --------------------------------------------------------
 
     print("\n[TEST 5] Calcul du volume effectif")
 
@@ -1536,9 +1491,7 @@ def run_audit() -> None:
     print(f"  V_P : {volume:.8f} unités de volume")
     print("  OK — Volume uniforme.")
 
-    # --------------------------------------------------------
     # TEST 6 : CONTRIBUTIONS NÉGATIVES
-    # --------------------------------------------------------
 
     print("\n[TEST 6] Rejet des contributions négatives")
 
@@ -1555,9 +1508,7 @@ def run_audit() -> None:
     assert negative_rejected
     print("  OK — Contribution négative rejetée.")
 
-    # --------------------------------------------------------
     # TEST 7 : SURROGATES CIRCULAIRES
-    # --------------------------------------------------------
 
     print("\n[TEST 7] Modèle nul par décalage circulaire")
 
@@ -1614,16 +1565,13 @@ def run_audit() -> None:
     )
 
     print(f"  Décalage minimal : {results['min_shift']:.0f}")
-
     print(f"  Rejet de H0 : {bool(results['h0_rejected'])}")
 
     assert 0.0 <= results["p_value"] <= 1.0
 
     print("  OK — Protocole Monte-Carlo exécuté.")
 
-    # --------------------------------------------------------
     # BILAN
-    # --------------------------------------------------------
 
     print("\n" + "=" * 72)
     print("BILAN : LES 7 CONTRÔLES INTÉGRÉS SONT PASSÉS.")
