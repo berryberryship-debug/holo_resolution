@@ -13,7 +13,7 @@ Statut : prototype mathématique exploratoire
 Fonctionnalités :
 1. Géométrie discrète riemannienne locale.
 2. Métriques symétriques définies positives.
-3. Copies défensives et tableaux NumPy protégés.
+3. Copies défensives et tableaux NumPy immuables.
 4. Distributions de probabilité normalisées.
 5. Volume effectif individuel.
 6. Noyaux de transition stochastiques colonne-normalisés.
@@ -21,7 +21,7 @@ Fonctionnalités :
 8. Fidélité de Bhattacharyya.
 9. Divergence KL régularisée.
 10. Information mutuelle et entropies marginales.
-11. Redondance locale et cumulative pour une chaîne de Markov.
+11. Redondance locale pour une chaîne de Markov.
 12. Indice composite adimensionnel Phi.
 13. Démonstration synthétique sur cinq strates.
 14. Tests unitaires autonomes.
@@ -64,12 +64,11 @@ def _readonly_array(
     dtype=np.float64,
 ) -> np.ndarray:
     """
-    Produit une copie indépendante adossée à une mémoire immuable.
+    Produit une copie indépendante réellement immuable.
 
-    Contrairement à flags.writeable=False appliqué à un tableau
-    propriétaire de sa mémoire, le tampon bytes ne peut pas être
-    rendu modifiable par réactivation du drapeau NumPy.
+    Le tampon bytes empêche de réactiver le drapeau writeable.
     """
+
     array = np.ascontiguousarray(values, dtype=dtype)
 
     frozen = np.frombuffer(
@@ -85,7 +84,6 @@ def _validate_probability_vector(
     expected_size: Optional[int] = None,
     name: str = "probabilities",
 ) -> np.ndarray:
-    """Valide, normalise à la précision numérique et protège un vecteur."""
 
     values = np.array(
         probabilities,
@@ -138,7 +136,6 @@ def _validate_joint_distribution(
     expected_shape: tuple[int, int],
     name: str = "joint_probability",
 ) -> np.ndarray:
-    """Valide et protège une loi conjointe discrète."""
 
     values = np.array(
         joint_probability,
@@ -199,10 +196,6 @@ class DiscreteManifold:
         Delta V_j = sqrt(det(g_j)) * prod_a Delta x_j^a
 
     La métrique doit être symétrique et définie positive.
-
-    La cohérence dimensionnelle physique des coordonnées et de
-    l'étiquette unit doit être établie par le modèle utilisateur.
-    Elle ne peut pas être déduite automatiquement de chaînes de texte.
     """
 
     def __init__(
@@ -336,7 +329,6 @@ class DiscreteManifold:
                     "n'est pas symétrique."
                 )
 
-            # Symétrisation après validation de la tolérance.
             metric_symmetric = 0.5 * (metric + metric.T)
 
             try:
@@ -349,10 +341,8 @@ class DiscreteManifold:
                     "n'est pas définie positive."
                 ) from error
 
-            diagonal = np.diag(cholesky)
-
             sqrt_determinant = float(
-                np.prod(diagonal)
+                np.prod(np.diag(cholesky))
             )
 
             coordinate_volume = float(
@@ -514,6 +504,12 @@ class StochasticTransition:
         description: str = "",
     ) -> None:
 
+        if not isinstance(source_manifold, DiscreteManifold):
+            raise TypeError("source_manifold invalide.")
+
+        if not isinstance(target_manifold, DiscreteManifold):
+            raise TypeError("target_manifold invalide.")
+
         self.source_manifold = source_manifold
         self.target_manifold = target_manifold
         self.description = str(description)
@@ -563,6 +559,9 @@ class StochasticTransition:
         self,
         source_state: StateDistribution,
     ) -> None:
+
+        if not isinstance(source_state, StateDistribution):
+            raise TypeError("source_state invalide.")
 
         if source_state.manifold is not self.source_manifold:
             raise ValueError(
@@ -656,8 +655,6 @@ class StochasticTransition:
 
             D_KL(p || q_eps)
                 = sum_{i:p_i>0} p_i ln(p_i/q_eps_i)
-
-        La distribution cible lissée reste normalisée.
         """
 
         if not np.isfinite(epsilon) or epsilon <= 0.0:
@@ -765,11 +762,7 @@ class JointManifoldMeasure:
         joint_probability: np.ndarray,
     ) -> tuple[float, float, float]:
         """
-        Retourne :
-
-            I(X;Y), H(X), H(Y)
-
-        Les entropies sont exprimées en nats.
+        Retourne I(X;Y), H(X), H(Y), en nats.
         """
 
         raw = np.asarray(
@@ -862,8 +855,7 @@ class JointManifoldMeasure:
 
             R_(k -> l) = I(X_k;X_l) / H(X_l)
 
-        Si H(X_l) est nul, la redondance n'est pas calculable :
-        la convention numérique retourne zéro.
+        Si H(X_l) est nul, la convention numérique retourne zéro.
         """
 
         if not np.isfinite(mutual_information_value):
@@ -905,20 +897,19 @@ class JointManifoldMeasure:
         pairwise_redundancies: Sequence[float],
     ) -> list[float]:
         """
-        Pour une chaîne de Markov :
+        Séquence des redondances locales d'une chaîne de Markov.
 
+        Pour :
             X1 -> X2 -> ... -> XK
 
-        I(X_l ; X_1,...,X_(l-1)) = I(X_l ; X_(l-1))
-
-        sous l'hypothèse que la loi conjointe correspond réellement
-        à cette chaîne de Markov.
-
         Retourne :
-            [0, R_12, R_23, ..., R_(K-1,K)]
+            [0, R12, R23, ..., R(K-1,K)]
 
-        Cette égalité n'est pas automatiquement valable pour des
-        données observées arbitraires qui ne suivent pas cette chaîne.
+        Ce n'est pas une somme cumulative.
+
+        L'interprétation markovienne suppose que la loi
+        conjointe correspond effectivement à la chaîne
+        de Markov considérée.
         """
 
         redundancies = [0.0]
@@ -945,9 +936,9 @@ class JointManifoldMeasure:
 
             Phi = prod_k eta_k^(1 - R_k)
 
-        Phi est un indicateur exploratoire associé au percepton.
-        Il ne constitue pas encore une mesure géométrique globale
-        ni une unité physique de l'étendue perceptive.
+        Phi est un indicateur exploratoire.
+        Il ne constitue pas une mesure géométrique globale
+        ni une unité physique du percepton.
         """
 
         if len(effective_fractions) != len(redundancies):
@@ -1014,15 +1005,9 @@ class FiveLayerDemo:
 
 def build_five_layer_demo() -> FiveLayerDemo:
     """
-    Construit cinq strates synthétiques :
+    Construit cinq strates synthétiques.
 
-        1. physiologique
-        2. magnétique
-        3. configurationnelle
-        4. probabiliste
-        5. enfouissement
-
-    Les distributions observées sont définies indépendamment
+    Les distributions observées sont indépendantes
     des distributions prédites par transport.
     """
 
@@ -1324,10 +1309,6 @@ class TestGeometryValidation(unittest.TestCase):
             metric,
         )
 
-        # sqrt(det(g)) = 6
-        # prod(Delta x) = 6
-        # Delta V = 36
-
         self.assertAlmostEqual(
             manifold.delta_v[0],
             36.0,
@@ -1357,9 +1338,6 @@ class TestGeometryValidation(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             manifold.delta_v[0] = 10.0
-
-        # La modification des entrées originales ne doit pas agir
-        # sur les données internes.
 
         coords[0, 0] = 99.0
         metrics[0, 0, 0] = 99.0
@@ -1755,8 +1733,6 @@ class TestFiveLayerDemo(unittest.TestCase):
             predicted,
         )
 
-        # Le test vérifie que la démonstration permet une
-        # comparaison indépendante, et non une identité forcée.
         self.assertLess(fidelity, 1.0)
 
 
@@ -1779,10 +1755,6 @@ def print_five_layer_report() -> None:
     effective_fractions = []
     pairwise_redundancies = []
 
-    # --------------------------------------------------------
-    # Volumes individuels
-    # --------------------------------------------------------
-
     print("1. VOLUMES EFFECTIFS INDIVIDUELS")
     print("-" * 76)
 
@@ -1804,10 +1776,6 @@ def print_five_layer_report() -> None:
         print(f"  eta            : {eta:.8g}")
         print()
 
-    # --------------------------------------------------------
-    # Transitions et comparaison prédictive
-    # --------------------------------------------------------
-
     print("2. TRANSITIONS ET COMPARAISON PRÉDICTIVE")
     print("-" * 76)
 
@@ -1821,7 +1789,6 @@ def print_five_layer_report() -> None:
         target_observed = demo.states_observed[index]
 
         predicted = transition.pushforward(current_state)
-
         joint = transition.joint_distribution(current_state)
 
         joint_volume = JointManifoldMeasure.effective_volume(
@@ -1841,7 +1808,6 @@ def print_five_layer_report() -> None:
 
         pairwise_redundancies.append(redundancy)
 
-        # Cohérence interne du transport
         fidelity_internal = (
             StochasticTransition.bhattacharyya_fidelity(
                 predicted,
@@ -1854,7 +1820,6 @@ def print_five_layer_report() -> None:
             predicted,
         )
 
-        # Comparaison prédictive avec une distribution indépendante
         fidelity_predictive = (
             StochasticTransition.bhattacharyya_fidelity(
                 target_observed.p,
@@ -1903,18 +1868,12 @@ def print_five_layer_report() -> None:
 
         print()
 
-        # Chaîne de Markov ouverte :
-        # la sortie transportée devient l'entrée suivante.
         current_state = StateDistribution(
             transition.target_manifold,
             predicted,
         )
 
-    # --------------------------------------------------------
-    # Indice composite
-    # --------------------------------------------------------
-
-    cumulative_redundancies = (
+    redundancies = (
         JointManifoldMeasure.cumulative_markov_redundancies(
             pairwise_redundancies
         )
@@ -1922,7 +1881,7 @@ def print_five_layer_report() -> None:
 
     phi = JointManifoldMeasure.composite_index(
         effective_fractions,
-        cumulative_redundancies,
+        redundancies,
     )
 
     print("3. INDICE COMPOSITE EXPLORATOIRE")
@@ -1934,8 +1893,8 @@ def print_five_layer_report() -> None:
     )
 
     print(
-        "Redondances :",
-        [round(value, 6) for value in cumulative_redundancies],
+        "Redondances locales :",
+        [round(value, 6) for value in redundancies],
     )
 
     print(f"Phi : {phi:.10g}")
@@ -1944,7 +1903,7 @@ def print_five_layer_report() -> None:
     print("Interprétation :")
     print(
         "Phi est un indice adimensionnel construit à partir "
-        "des fractions effectives et des redondances."
+        "des fractions effectives et des redondances locales."
     )
 
     print(
@@ -1973,6 +1932,5 @@ if __name__ == "__main__":
     )
 
     print()
-
     print_five_layer_report()
 PY
