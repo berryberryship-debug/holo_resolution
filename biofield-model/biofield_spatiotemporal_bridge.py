@@ -10,7 +10,7 @@ Objet
 -----
 Articuler quatre niveaux sans les confondre :
 1. mesures électrophysiologiques (EEG, MEG) et hémodynamiques (IRMf) ;
-2. champs électriques/magnétiques et leur dynamique ;
+2. champs électriques/magnétiques et leur dynamique (temporelle et, si fournie, spatiale) ;
 3. trajectoires d'états neuronaux estimées et organisation mémorielle ;
 4. hypothèses quantiques formulées séparément et soumises à des tests propres.
 
@@ -51,6 +51,8 @@ CSV neuronal optionnel
 ----------------------
 Colonnes requises :
     time_s, modality, feature_id, x_m, y_m, z_m, activity
+Colonne optionnelle :
+    duration_s (durée d'intégration associée à l'échantillon pour le mode time_weighted)
 modalities autorisées : EEG, MEG, fMRI
 Les coordonnées doivent représenter des sources / régions / voxels dans un
 même référentiel spatial documenté, et non les positions de capteurs brutes.
@@ -60,6 +62,8 @@ CSV de champ vectoriel optionnel
 Colonnes requises :
     x, y, z            (mode statique : magnitudes uniquement)
     time_s, x, y, z    (mode temporel : dynamique, dérivées et couplage)
+Colonnes spatiales optionnelles :
+    position_x_m, position_y_m, position_z_m
 Unités fournies explicitement via --field-modality : E (V/m) ou B (T).
 """
 from __future__ import annotations
@@ -89,6 +93,7 @@ Point3 = tuple[float, float, float]
 Voxel3 = tuple[int, int, int]
 VALID_MODALITIES = {"EEG", "MEG", "FMRI"}
 VALID_COUPLING_TARGETS = {"effective_participation_m3", "l1_activity"}
+VALID_WEIGHTING_MODES = {"sum_abs", "time_weighted"}
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +126,7 @@ class NeuralStatePoint:
     feature_id: str
     position_m: Point3
     activity: float
+    duration_s: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.modality, str):
@@ -140,6 +146,8 @@ class NeuralStatePoint:
 
         object.__setattr__(self, "position_m", _validate_point3(self.position_m, "position_m"))
         object.__setattr__(self, "activity", _finite_float(self.activity, "activity"))
+        if self.duration_s is not None:
+            object.__setattr__(self, "duration_s", _positive_finite(self.duration_s, "duration_s"))
 
 
 @dataclass(frozen=True)
@@ -150,8 +158,10 @@ class ModalityWindowAudit:
     t_end_s: float
     point_count: int
     l1_activity: float
-    voxel_count: int
-    spatial_support_m3: float
+    observed_voxel_count: int
+    observed_support_m3: float
+    active_voxel_count: int
+    active_support_m3: float
     effective_participation_m3: float
     entropy_nats: float
     centroid_m: Point3 | None
@@ -176,8 +186,12 @@ class ModalityTrajectoryAudit:
     point_count: int
     active_duration_s: float
     active_duration_gap_threshold_s: float | None
+    weighting_mode: str
     l1_activity_total: float
-    spatial_support_m3: float
+    observed_voxel_count: int
+    observed_support_m3: float
+    active_voxel_count: int
+    active_support_m3: float
     effective_participation_m3: float
     entropy_nats: float
     windows: tuple[ModalityWindowAudit, ...]
@@ -206,6 +220,7 @@ class NeuralTrajectoryAudit:
     time_end_s: float
     active_duration_s: float
     active_duration_gap_threshold_s: float | None
+    weighting_mode: str
     window_size_s: float | None
     window_origin_s: float
     reactivation_similarity_threshold: float
@@ -220,10 +235,13 @@ class FieldSample:
     """Échantillon horodaté d'un champ vectoriel calibré E (V/m) ou B (T)."""
     time_s: float
     vector: Point3
+    position_m: Point3 | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "time_s", _finite_float(self.time_s, "time_s"))
         object.__setattr__(self, "vector", _validate_point3(self.vector, "vector"))
+        if self.position_m is not None:
+            object.__setattr__(self, "position_m", _validate_point3(self.position_m, "position_m"))
 
 
 @dataclass(frozen=True)
@@ -253,6 +271,8 @@ class FieldDynamicsAudit:
     peak_vector_rate: float | None
     directional_resultant_length: float | None
     duplicate_timestamp_count: int
+    has_spatial_positions: bool
+    unique_position_count: int
     note: str
 
 
@@ -267,7 +287,7 @@ class LaggedCorrelation:
 
 @dataclass(frozen=True)
 class FieldNeuralCouplingAudit:
-    """Test descriptif et prédictif hors échantillon : M0 (neuronal) vs M1 (neuronal + champ)."""
+    """Test descriptif et prédictif hors échantillon : M0 (neuronal) vs M1 (neuronal + champ à lag=1)."""
     neural_modality: str
     field_modality: str
     target_metric: str
@@ -276,6 +296,7 @@ class FieldNeuralCouplingAudit:
     zero_lag_pearson_r: float | None
     lagged_correlations: tuple[LaggedCorrelation, ...]
     best_lag: LaggedCorrelation | None
+    tested_lag_windows: int
     transition_count: int
     train_count: int
     test_count: int
@@ -317,23 +338,26 @@ class BridgeAudit:
 # ---------------------------------------------------------------------------
 # 2. Validation, géométrie, algèbre élémentaire et conversions
 # ---------------------------------------------------------------------------
-def _finite_float(value: float, name: str) -> float:
+def _finite_float(value: object, name: str) -> float:
     if isinstance(value, bool):
         raise ValueError(f"{name} ne peut pas être un booléen.")
-    number = float(value)
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"{name} doit être un nombre réel fini.") from error
     if not math.isfinite(number):
         raise ValueError(f"{name} doit être fini.")
     return number
 
 
-def _positive_finite(value: float, name: str) -> float:
+def _positive_finite(value: object, name: str) -> float:
     number = _finite_float(value, name)
     if number <= 0.0:
         raise ValueError(f"{name} doit être fini et strictement positif.")
     return number
 
 
-def _non_negative_finite(value: float, name: str) -> float:
+def _non_negative_finite(value: object, name: str) -> float:
     number = _finite_float(value, name)
     if number < 0.0:
         raise ValueError(f"{name} doit être fini et positif ou nul.")
@@ -571,29 +595,73 @@ def audit_spatial_volumes(
 # ---------------------------------------------------------------------------
 def load_neural_states_csv(path: str | Path) -> tuple[NeuralStatePoint, ...]:
     required = {"time_s", "modality", "feature_id", "x_m", "y_m", "z_m", "activity"}
-    _, rows = _read_csv_rows(path, required, "neuronal")
+    fieldnames, rows = _read_csv_rows(path, required, "neuronal")
+    has_duration = "duration_s" in fieldnames
     points: list[NeuralStatePoint] = []
     for line, row in enumerate(rows, start=2):
         try:
+            dur = None
+            if has_duration and row.get("duration_s", "").strip() != "":
+                dur = float(row["duration_s"])
             points.append(NeuralStatePoint(
                 time_s=float(row["time_s"]),
                 modality=row["modality"],
                 feature_id=row["feature_id"],
                 position_m=(float(row["x_m"]), float(row["y_m"]), float(row["z_m"])),
                 activity=float(row["activity"]),
+                duration_s=dur,
             ))
         except (TypeError, ValueError, AttributeError) as error:
             raise ValueError(f"Erreur CSV neuronal ligne {line}: {error}") from error
     return tuple(sorted(points, key=lambda p: (p.time_s, p.modality, p.feature_id)))
 
 
+def _compute_sample_weights(
+    mod_points: Sequence[NeuralStatePoint], weighting_mode: str,
+) -> list[float]:
+    if weighting_mode == "sum_abs":
+        return [abs(p.activity) for p in mod_points]
+
+    # Mode "time_weighted" : w_i = |a_i| * dt_i.
+    # Si duration_s est fourni, on l'utilise directement ; sinon on estime dt_i
+    # à partir de l'écart temporel entre échantillons consécutifs d'un même feature_id.
+    weights = [0.0] * len(mod_points)
+    by_feature: dict[str, list[int]] = {}
+    for idx, p in enumerate(mod_points):
+        by_feature.setdefault(p.feature_id, []).append(idx)
+
+    for indices in by_feature.values():
+        ordered = sorted(indices, key=lambda i: mod_points[i].time_s)
+        times = [mod_points[i].time_s for i in ordered]
+        n = len(ordered)
+        for pos, i in enumerate(ordered):
+            p = mod_points[i]
+            if p.duration_s is not None:
+                dt = p.duration_s
+            elif n == 1:
+                dt = 1.0
+            else:
+                dts = [times[k + 1] - times[k] for k in range(n - 1) if times[k + 1] > times[k]]
+                fallback_dt = dts[0] if dts else 1.0
+                if pos == 0:
+                    dt = times[1] - times[0] if times[1] > times[0] else fallback_dt
+                elif pos == n - 1:
+                    dt = times[-1] - times[-2] if times[-1] > times[-2] else fallback_dt
+                else:
+                    left = times[pos] - times[pos - 1]
+                    right = times[pos + 1] - times[pos]
+                    dt = 0.5 * (left + right) if (left + right) > 0.0 else fallback_dt
+            weights[i] = abs(p.activity) * dt
+    return weights
+
+
 def _distribution_metrics(
-    voxel_abs: dict[Voxel3, float], voxel_size_m: float,
+    voxel_weights: dict[Voxel3, float], voxel_size_m: float,
 ) -> tuple[float, float, Point3 | None, tuple[tuple[Voxel3, float], ...]]:
-    total = sum(voxel_abs.values())
+    total = sum(voxel_weights.values())
     if total <= 0.0:
         return 0.0, 0.0, None, ()
-    probs = {v: m / total for v, m in voxel_abs.items() if m > 0.0}
+    probs = {v: m / total for v, m in voxel_weights.items() if m > 0.0}
     concentration = sum(p * p for p in probs.values())
     cell_volume = voxel_size_m ** 3
     effective = cell_volume / concentration if concentration > 0.0 else 0.0
@@ -657,8 +725,6 @@ def _detect_reactivations(
             sim = _cosine_dict(ref_dist, cur_dist)
             if sim < similarity_threshold:
                 continue
-            # Exclut la persistance tonique : la fenêtre immédiatement précédente
-            # doit être absente/inactive ou sous le seuil de similarité avec ref.
             if prev_dist is not None and _cosine_dict(ref_dist, prev_dist) >= similarity_threshold:
                 continue
             candidate = ReactivationEvent(
@@ -691,7 +757,10 @@ def audit_neural_trajectories(
     window_origin_s: float | None = None,
     reactivation_similarity_threshold: float = 0.8,
     min_reactivation_lag_windows: int = 2,
+    weighting_mode: str = "sum_abs",
 ) -> NeuralTrajectoryAudit:
+    if weighting_mode not in VALID_WEIGHTING_MODES:
+        raise ValueError(f"weighting_mode doit être dans {sorted(VALID_WEIGHTING_MODES)}.")
     size = _positive_finite(voxel_size_m, "voxel_size_m")
     gap_threshold = None if max_gap_s is None else _positive_finite(max_gap_s, "max_gap_s")
     win_size = None if window_size_s is None else _positive_finite(window_size_s, "window_size_s")
@@ -720,40 +789,47 @@ def audit_neural_trajectories(
 
     for modality in sorted(by_modality):
         mod_points = by_modality[modality]
-        voxel_abs_global: dict[Voxel3, float] = {}
-        support_global: set[Voxel3] = set()
-        window_points: dict[int, list[NeuralStatePoint]] = {}
+        weights = _compute_sample_weights(mod_points, weighting_mode)
+        voxel_weights_global: dict[Voxel3, float] = {}
+        observed_global: set[Voxel3] = set()
+        active_global: set[Voxel3] = set()
+        window_entries: dict[int, list[tuple[NeuralStatePoint, float]]] = {}
 
-        for p in mod_points:
+        for p, w in zip(mod_points, weights):
             voxel: Voxel3 = (
                 math.floor(p.position_m[0] / size),
                 math.floor(p.position_m[1] / size),
                 math.floor(p.position_m[2] / size),
             )
-            support_global.add(voxel)
-            voxel_abs_global[voxel] = voxel_abs_global.get(voxel, 0.0) + abs(p.activity)
+            observed_global.add(voxel)
+            if w > 0.0:
+                active_global.add(voxel)
+            voxel_weights_global[voxel] = voxel_weights_global.get(voxel, 0.0) + w
             w_idx = 0 if win_size is None else _window_index(p.time_s, origin, win_size)
-            window_points.setdefault(w_idx, []).append(p)
+            window_entries.setdefault(w_idx, []).append((p, w))
 
-        l1_total = sum(voxel_abs_global.values())
-        eff_global, ent_global, _, dist_global = _distribution_metrics(voxel_abs_global, size)
+        l1_total = sum(voxel_weights_global.values())
+        eff_global, ent_global, _, dist_global = _distribution_metrics(voxel_weights_global, size)
         global_dist_by_modality[modality] = dict(dist_global)
 
         windows: list[ModalityWindowAudit] = []
-        for w_idx in sorted(window_points):
-            wp = window_points[w_idx]
-            w_voxel_abs: dict[Voxel3, float] = {}
-            w_support: set[Voxel3] = set()
-            for p in wp:
+        for w_idx in sorted(window_entries):
+            we = window_entries[w_idx]
+            w_voxel_weights: dict[Voxel3, float] = {}
+            w_observed: set[Voxel3] = set()
+            w_active: set[Voxel3] = set()
+            for p, w in we:
                 v: Voxel3 = (
                     math.floor(p.position_m[0] / size),
                     math.floor(p.position_m[1] / size),
                     math.floor(p.position_m[2] / size),
                 )
-                w_support.add(v)
-                w_voxel_abs[v] = w_voxel_abs.get(v, 0.0) + abs(p.activity)
-            w_l1 = sum(w_voxel_abs.values())
-            w_eff, w_ent, w_centroid, w_dist = _distribution_metrics(w_voxel_abs, size)
+                w_observed.add(v)
+                if w > 0.0:
+                    w_active.add(v)
+                w_voxel_weights[v] = w_voxel_weights.get(v, 0.0) + w
+            w_l1 = sum(w_voxel_weights.values())
+            w_eff, w_ent, w_centroid, w_dist = _distribution_metrics(w_voxel_weights, size)
             if win_size is None:
                 t0, t1 = time_start, time_end
             else:
@@ -763,10 +839,12 @@ def audit_neural_trajectories(
                 window_index=w_idx,
                 t_start_s=t0,
                 t_end_s=t1,
-                point_count=len(wp),
+                point_count=len(we),
                 l1_activity=w_l1,
-                voxel_count=len(w_support),
-                spatial_support_m3=len(w_support) * cell_volume,
+                observed_voxel_count=len(w_observed),
+                observed_support_m3=len(w_observed) * cell_volume,
+                active_voxel_count=len(w_active),
+                active_support_m3=len(w_active) * cell_volume,
                 effective_participation_m3=w_eff,
                 entropy_nats=w_ent,
                 centroid_m=w_centroid,
@@ -798,8 +876,12 @@ def audit_neural_trajectories(
             point_count=len(mod_points),
             active_duration_s=_compute_active_duration(mod_points, gap_threshold),
             active_duration_gap_threshold_s=gap_threshold,
+            weighting_mode=weighting_mode,
             l1_activity_total=l1_total,
-            spatial_support_m3=len(support_global) * cell_volume,
+            observed_voxel_count=len(observed_global),
+            observed_support_m3=len(observed_global) * cell_volume,
+            active_voxel_count=len(active_global),
+            active_support_m3=len(active_global) * cell_volume,
             effective_participation_m3=eff_global,
             entropy_nats=ent_global,
             windows=tuple(windows),
@@ -809,7 +891,6 @@ def audit_neural_trajectories(
             reactivations=reactivations,
         ))
 
-    # Recouvrements descriptifs par paire : aucune fusion probabiliste.
     mod_names = sorted(global_dist_by_modality)
     overlaps: list[IntermodalOverlapAudit] = []
     for i, ma in enumerate(mod_names):
@@ -831,8 +912,8 @@ def audit_neural_trajectories(
             ))
 
     note = (
-        "Distributions strictement séparées par modalité ; aucune fusion probabiliste "
-        "ni addition d'unités physiques (polarité ignorée dans la normalisation L1 sur |activity|)."
+        f"Distributions strictement séparées par modalité (pondération={weighting_mode}) ; "
+        "aucune fusion probabiliste ni addition d'unités physiques (polarité ignorée dans la normalisation L1 sur |activity|)."
     )
     if win_size is None:
         note += " Mode global sans fenêtrage : V(t), vitesses et réactivations non résolus."
@@ -844,6 +925,7 @@ def audit_neural_trajectories(
         time_end_s=time_end,
         active_duration_s=_compute_active_duration(points, gap_threshold),
         active_duration_gap_threshold_s=gap_threshold,
+        weighting_mode=weighting_mode,
         window_size_s=win_size,
         window_origin_s=origin,
         reactivation_similarity_threshold=sim_threshold,
@@ -855,21 +937,32 @@ def audit_neural_trajectories(
 
 
 # ---------------------------------------------------------------------------
-# 6. Champs E/B : dynamique temporelle et couplage testable avec le neuronal
+# 6. Champs E/B : dynamique temporelle, positions optionnelles et couplage
 # ---------------------------------------------------------------------------
 def load_field_vectors_csv(path: str | Path) -> tuple[Point3, ...] | tuple[FieldSample, ...]:
     required_base = {"x", "y", "z"}
     fieldnames, rows = _read_csv_rows(path, required_base, "de champ")
     has_time = "time_s" in fieldnames
+    pos_cols = {"position_x_m", "position_y_m", "position_z_m"}
+    has_pos = pos_cols.issubset(set(fieldnames))
+
     if has_time:
         samples: list[FieldSample] = []
         for line, row in enumerate(rows, start=2):
             if row.get("time_s") is None:
                 raise ValueError(f"Erreur CSV de champ ligne {line}: valeur time_s manquante.")
             try:
+                pos: Point3 | None = None
+                if has_pos:
+                    pos = (
+                        float(row["position_x_m"]),
+                        float(row["position_y_m"]),
+                        float(row["position_z_m"]),
+                    )
                 samples.append(FieldSample(
                     time_s=float(row["time_s"]),
                     vector=(float(row["x"]), float(row["y"]), float(row["z"])),
+                    position_m=pos,
                 ))
             except (TypeError, ValueError, AttributeError) as error:
                 raise ValueError(f"Erreur CSV de champ ligne {line}: {error}") from error
@@ -911,11 +1004,16 @@ def audit_field_samples(
         ordered = sorted(samples, key=lambda s: s.time_s)  # type: ignore[arg-type]
         vectors = [s.vector for s in ordered]
         times = [s.time_s for s in ordered]
+        positions = [s.position_m for s in ordered if s.position_m is not None]
+        has_pos = len(positions) == len(ordered) and len(positions) > 0
+        unique_pos_count = len(set(positions))
     else:
         if any(isinstance(s, FieldSample) for s in samples):
             raise ValueError("Ne pas mélanger FieldSample et vecteurs statiques.")
         vectors = [_validate_point3(v, "vecteur de champ") for v in samples]  # type: ignore[arg-type]
         times = None
+        has_pos = False
+        unique_pos_count = 0
 
     magnitudes = [math.hypot(*v) for v in vectors]
     n = len(magnitudes)
@@ -952,7 +1050,9 @@ def audit_field_samples(
             peak_vector_rate=None,
             directional_resultant_length=resultant,
             duplicate_timestamp_count=0,
-            note="Mesure/résumé statique sans time_s ; dérivées et couplage temporel impossibles.",
+            has_spatial_positions=False,
+            unique_position_count=0,
+            note="Mesure/résumé statique sans time_s ni position_m ; dérivées et couplage impossibles.",
         )
 
     mag_rates: list[float] = []
@@ -971,6 +1071,11 @@ def audit_field_samples(
         )
         vec_rates.append(math.hypot(*dv) / dt)
 
+    spatial_note = (
+        f"Positions spatiales calibrées fournies ({unique_pos_count} point(s) unique(s))."
+        if has_pos
+        else "Aucune position spatiale (position_x_m, position_y_m, position_z_m) fournie."
+    )
     return FieldDynamicsAudit(
         sample_count=n,
         modality=normalized_modality,
@@ -986,7 +1091,12 @@ def audit_field_samples(
         peak_vector_rate=max(vec_rates) if vec_rates else None,
         directional_resultant_length=resultant,
         duplicate_timestamp_count=duplicate_dt,
-        note="Dynamique descriptive du champ ; aucune frontière biologique ni causalité ephaptique démontrée.",
+        has_spatial_positions=has_pos,
+        unique_position_count=unique_pos_count,
+        note=(
+            "Dynamique descriptive du champ ; aucune frontière biologique ni causalité ephaptique démontrée. "
+            + spatial_note
+        ),
     )
 
 
@@ -1038,7 +1148,6 @@ def _evaluate_coupling_for_modality(
     shared_indices = sorted(set(neural_map) & set(field_windows))
     lagged: list[LaggedCorrelation] = []
     for lag in range(-max_lag_windows, max_lag_windows + 1):
-        # lag > 0 : field(w - lag) comparé à neural(w).
         f_vals: list[float] = []
         n_vals: list[float] = []
         for w_idx in sorted(neural_map):
@@ -1057,7 +1166,8 @@ def _evaluate_coupling_for_modality(
     valid_lags = [c for c in lagged if c.pearson_r is not None]
     best_lag = max(valid_lags, key=lambda c: abs(c.pearson_r or 0.0)) if valid_lags else None
 
-    # Transitions consécutives (w-1 -> w) pour M0: y(w) ~ y(w-1) vs M1: y(w) ~ y(w-1) + F_rms(w-1)
+    # M1 teste strictement un retard fixe de 1 fenêtre : y(w) ~ y(w-1) + F_rms(w-1).
+    tested_lag = 1
     records = [
         (w_idx, neural_map[w_idx - 1], field_windows[w_idx - 1].rms_magnitude, neural_map[w_idx])
         for w_idx in sorted(neural_map)
@@ -1065,8 +1175,8 @@ def _evaluate_coupling_for_modality(
     ]
     n_rec = len(records)
     note = (
-        "Corrélation décalée et test hors échantillon (standardisation sur l'entraînement). "
-        "Une amélioration prédictive ne démontre pas à elle seule un couplage causal ephaptique."
+        "M1 teste un retard fixe lag=1 fenêtre (F_rms(t-1)), distinct du meilleur décalage descriptif. "
+        "p_circ est un score empirique par décalage circulaire, pas une preuve de causalité."
     )
 
     if n_rec < min_transitions:
@@ -1079,6 +1189,7 @@ def _evaluate_coupling_for_modality(
             zero_lag_pearson_r=zero_lag_r,
             lagged_correlations=tuple(lagged),
             best_lag=best_lag,
+            tested_lag_windows=tested_lag,
             transition_count=n_rec,
             train_count=0,
             test_count=0,
@@ -1118,6 +1229,7 @@ def _evaluate_coupling_for_modality(
             zero_lag_pearson_r=zero_lag_r,
             lagged_correlations=tuple(lagged),
             best_lag=best_lag,
+            tested_lag_windows=tested_lag,
             transition_count=n_rec,
             train_count=split,
             test_count=n_rec - split,
@@ -1145,6 +1257,7 @@ def _evaluate_coupling_for_modality(
             zero_lag_pearson_r=zero_lag_r,
             lagged_correlations=tuple(lagged),
             best_lag=best_lag,
+            tested_lag_windows=tested_lag,
             transition_count=n_rec,
             train_count=split,
             test_count=n_rec - split,
@@ -1186,6 +1299,7 @@ def _evaluate_coupling_for_modality(
             zero_lag_pearson_r=zero_lag_r,
             lagged_correlations=tuple(lagged),
             best_lag=best_lag,
+            tested_lag_windows=tested_lag,
             transition_count=n_rec,
             train_count=split,
             test_count=n_rec - split,
@@ -1224,6 +1338,7 @@ def _evaluate_coupling_for_modality(
         zero_lag_pearson_r=zero_lag_r,
         lagged_correlations=tuple(lagged),
         best_lag=best_lag,
+        tested_lag_windows=tested_lag,
         transition_count=n_rec,
         train_count=split,
         test_count=n_rec - split,
@@ -1397,10 +1512,10 @@ def print_report(
             print(
                 f"Couplage {c.field_modality} -> {c.neural_modality} [{c.target_metric}] : "
                 f"fenêtres communes={c.shared_window_count} | r(lag=0)={_fmt_opt(c.zero_lag_pearson_r, '.4f')} | "
-                f"meilleur décalage={best_txt}"
+                f"meilleur décalage descriptif={best_txt}"
             )
             print(
-                f"  Test M0 vs M1 ({c.status}) : transitions={c.transition_count} "
+                f"  Test M0 vs M1 à lag={c.tested_lag_windows} ({c.status}) : transitions={c.transition_count} "
                 f"(train={c.train_count}, test={c.test_count}) | "
                 f"MSE_M0={_fmt_opt(c.mse_neural_only)} | MSE_M1={_fmt_opt(c.mse_neural_plus_field)} | "
                 f"dMSE={_fmt_opt(c.delta_mse)} | dR2_OOS={_fmt_opt(c.delta_r2_oos, '.4f')} | "
@@ -1427,6 +1542,7 @@ def print_report(
     else:
         print(f"Points source-estimés : {active_neural.point_count}")
         print(f"Modalités : {dict(active_neural.modality_counts)}")
+        print(f"Pondération : {active_neural.weighting_mode}")
         print(f"Fenêtre complète : {active_neural.time_start_s:.6f}–{active_neural.time_end_s:.6f} s")
         if active_neural.active_duration_gap_threshold_s is None:
             duration_label = "étendue non nulle, sans coupure de silence"
@@ -1438,9 +1554,10 @@ def print_report(
             f"{'agrégation globale (aucun window_s)' if active_neural.window_size_s is None else f'{active_neural.window_size_s:.6f} s (origine={active_neural.window_origin_s:.6f} s)'}"
         )
         for mod in active_neural.per_modality:
-            print(f"  [{mod.modality}] points={mod.point_count} | L1(|activity|)={mod.l1_activity_total:.6f} | durée active={mod.active_duration_s:.6f} s")
+            print(f"  [{mod.modality}] points={mod.point_count} | L1(|activity| poids)={mod.l1_activity_total:.6f} | durée active={mod.active_duration_s:.6f} s")
             print(
-                f"    Global : support={mod.spatial_support_m3:.6e} m³ | "
+                f"    Global : V_observé={mod.observed_support_m3:.6e} m³ ({mod.observed_voxel_count} vox) | "
+                f"V_actif={mod.active_support_m3:.6e} m³ ({mod.active_voxel_count} vox) | "
                 f"V_eff={mod.effective_participation_m3:.6e} m³ | H={mod.entropy_nats:.4f} nats"
             )
             print(
@@ -1750,10 +1867,10 @@ class TestSpatialBridge(unittest.TestCase):
 
     def test_27_neural_windowed_trajectory_and_reactivation(self):
         points = (
-            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),   # w0 : A
-            NeuralStatePoint(0.1, "EEG", "s2", (0.01, 0.0, 0.0), 1.0),  # w1 : B
-            NeuralStatePoint(0.2, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),   # w2 : A (réactivation)
-            NeuralStatePoint(0.3, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),   # w3 : A (persistance)
+            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),
+            NeuralStatePoint(0.1, "EEG", "s2", (0.01, 0.0, 0.0), 1.0),
+            NeuralStatePoint(0.2, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),
+            NeuralStatePoint(0.3, "EEG", "s1", (0.0, 0.0, 0.0), 1.0),
         )
         audit = audit_neural_trajectories(
             points, 0.01, window_size_s=0.1,
@@ -1839,6 +1956,34 @@ class TestSpatialBridge(unittest.TestCase):
         self.assertAlmostEqual(ov.support_jaccard, 0.5)
         self.assertAlmostEqual(ov.distribution_cosine, 1.0 / math.sqrt(2.0))
 
+    def test_31_observed_vs_active_and_time_weighting(self):
+        points = (
+            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 0.0),
+            NeuralStatePoint(0.0, "EEG", "s2", (0.01, 0.0, 0.0), 1.0, duration_s=0.1),
+            NeuralStatePoint(0.1, "EEG", "s2", (0.01, 0.0, 0.0), 1.0, duration_s=0.1),
+            NeuralStatePoint(0.0, "EEG", "s3", (0.02, 0.0, 0.0), 1.0, duration_s=0.2),
+        )
+        audit_tw = audit_neural_trajectories(points, 0.01, weighting_mode="time_weighted")
+        mod = audit_tw.per_modality[0]
+        self.assertEqual(mod.observed_voxel_count, 3)
+        self.assertEqual(mod.active_voxel_count, 2)
+        self.assertAlmostEqual(mod.l1_activity_total, 0.4)
+        self.assertAlmostEqual(mod.effective_participation_m3, 2.0 * (0.01 ** 3))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spatial_field = Path(tmp) / "spatial_field.csv"
+            spatial_field.write_text(
+                "time_s,position_x_m,position_y_m,position_z_m,x,y,z\n"
+                "0.0,0.01,0.02,0.03,1,0,0\n"
+                "0.1,0.04,0.02,0.03,0,1,0\n",
+                encoding="utf-8-sig",
+                newline="",
+            )
+            samples = load_field_vectors_csv(spatial_field)
+        f_audit = audit_field_samples(samples, "E")
+        self.assertTrue(f_audit.has_spatial_positions)
+        self.assertEqual(f_audit.unique_position_count, 2)
+
 
 # ---------------------------------------------------------------------------
 # 10. Interface en ligne de commande
@@ -1847,8 +1992,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Audit BIOFIELD spatio-temporel et électro-biomagnétique.")
     parser.add_argument("--csv", help="CSV des mesures magnétiques (format du module biofield_magnetic_boundary).")
     parser.add_argument("--neural-csv", help="CSV de trajectoires source-estimées EEG/MEG/IRMf.")
-    parser.add_argument("--field-csv", help="CSV de vecteurs de champ calibrés (x,y,z ou time_s,x,y,z).")
+    parser.add_argument("--field-csv", help="CSV de vecteurs de champ calibrés (x,y,z ou time_s,x,y,z [+ position_x_m,y_m,z_m]).")
     parser.add_argument("--field-modality", choices=("E", "B", "e", "b"), help="Modalité du CSV de champ : E (V/m) ou B (T).")
+    parser.add_argument("--weighting-mode", choices=tuple(sorted(VALID_WEIGHTING_MODES)), default="sum_abs", help="sum_abs (caractéristiques agrégées) ou time_weighted (w_i = |a_i|*dt_i).")
     parser.add_argument("--window-s", type=float, default=None, help="Largeur de fenêtre temporelle (s) pour V(t), réactivations et couplage.")
     parser.add_argument("--window-origin-s", type=float, default=None, help="Origine temporelle (s) partagée entre modalités et champ.")
     parser.add_argument("--max-gap-s", type=float, default=None, help="Seuil maximal (s) entre deux instants non nuls pour cumuler active_duration_s.")
@@ -1894,6 +2040,7 @@ def main() -> None:
             window_origin_s=origin,
             reactivation_similarity_threshold=args.reactivation_threshold,
             min_reactivation_lag_windows=args.min_reactivation_lag_windows,
+            weighting_mode=args.weighting_mode,
         )
         if neural_points is not None
         else None
