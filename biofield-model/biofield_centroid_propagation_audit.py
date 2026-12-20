@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -18,10 +17,30 @@ Distinguer trois niveaux :
 
 2. Continuité topologique :
    Chevauchement ou proximité des supports voxelisés.
+   La distance peut être exprimée en unités voxel ou en mètres.
 
 3. Propagation :
    Estimation cinématique conditionnelle, uniquement lorsque
    la continuité temporelle et spatiale est établie.
+
+DISTANCE MÉTRIQUE
+-----------------
+La résolution spatiale peut être isotrope :
+    voxel_size_m = 0.002
+
+Ou anisotrope :
+    voxel_size_m = (0.002, 0.002, 0.004)
+
+La distance métrique utilise une distance de Tchebychev pondérée :
+    max(|dx| * sx, |dy| * sy, |dz| * sz)
+
+COMPATIBILITÉ
+-------------
+Le seuil historique max_voxel_adjacency_distance est conservé.
+
+Si max_metric_distance_m est fourni, il devient le seuil utilisé
+pour classifier la continuité. Une résolution voxel_size_m est alors
+obligatoire.
 
 IMPORTANT
 ---------
@@ -37,11 +56,13 @@ import math
 import unittest
 
 from dataclasses import dataclass
+from numbers import Real
 from typing import Sequence
 
 
 Point3 = tuple[float, float, float]
 Voxel3 = tuple[int, int, int]
+VoxelSize3 = tuple[float, float, float]
 
 
 # ============================================================
@@ -72,7 +93,9 @@ class TransitionStepAudit:
 
     is_spatially_continuous: bool
     intersection_voxel_count: int
+
     min_voxel_chebyshev_distance: int | None
+    min_support_distance_m: float | None
 
     propagation_speed_m_per_s: float | None
 
@@ -108,26 +131,74 @@ class CentroidPropagationAudit:
     verdict: str
     note: str
 
+    voxel_size_m: VoxelSize3 | None
+    max_metric_distance_m: float | None
+
 
 # ============================================================
 # 2. VALIDATION DES DONNÉES
 # ============================================================
 
 def _finite_number(value: object, name: str) -> float:
-    """Convertit et valide une valeur numérique finie."""
+    """Valide un nombre réel fini."""
 
-    if isinstance(value, bool):
-        raise ValueError(f"{name} ne peut pas être un booléen.")
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} doit être un nombre réel.")
 
-    try:
-        result = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{name} doit être numérique.") from exc
+    result = float(value)
 
     if not math.isfinite(result):
         raise ValueError(f"{name} doit être fini.")
 
     return result
+
+
+def _normalize_voxel_size(
+    voxel_size_m: float | Sequence[float] | None,
+) -> VoxelSize3 | None:
+    """
+    Normalise la résolution spatiale en trois dimensions.
+
+    Une valeur scalaire correspond à une résolution isotrope.
+    Un triplet correspond à une résolution anisotrope.
+    """
+
+    if voxel_size_m is None:
+        return None
+
+    if isinstance(voxel_size_m, bool):
+        raise ValueError("La résolution voxelique ne peut pas être booléenne.")
+
+    if isinstance(voxel_size_m, Real):
+        value = _finite_number(voxel_size_m, "voxel_size_m")
+
+        if value <= 0.0:
+            raise ValueError("La résolution voxelique doit être positive.")
+
+        return (value, value, value)
+
+    if isinstance(voxel_size_m, (str, bytes)):
+        raise ValueError("La résolution doit être un nombre ou un triplet.")
+
+    try:
+        values = tuple(voxel_size_m)
+    except TypeError as exc:
+        raise ValueError(
+            "La résolution doit être un nombre ou un triplet."
+        ) from exc
+
+    if len(values) != 3:
+        raise ValueError("La résolution anisotrope doit contenir trois valeurs.")
+
+    normalized = tuple(
+        _finite_number(value, "Composante de voxel_size_m")
+        for value in values
+    )
+
+    if any(value <= 0.0 for value in normalized):
+        raise ValueError("Toutes les dimensions voxel doivent être positives.")
+
+    return normalized
 
 
 def _validate_voxel(voxel: Voxel3) -> None:
@@ -203,7 +274,7 @@ def _validate_sequence(
         raise ValueError("La séquence de fenêtres ne peut pas être vide.")
 
     previous_start = -math.inf
-    previous_index = -1
+    previous_index = None
     seen_indices = set()
 
     for window in windows:
@@ -214,20 +285,24 @@ def _validate_sequence(
 
         seen_indices.add(window.window_index)
 
-        if window.window_index <= previous_index:
+        if (
+            previous_index is not None
+            and window.window_index <= previous_index
+        ):
             raise ValueError("Les indices doivent être strictement croissants.")
 
-        if window.t_start_s < previous_start:
+        start = float(window.t_start_s)
+
+        if start < previous_start:
             raise ValueError(
                 "Les fenêtres doivent être ordonnées chronologiquement."
             )
 
-        previous_start = window.t_start_s
+        previous_start = start
         previous_index = window.window_index
 
-    # Les centres temporels doivent être strictement croissants.
     centers = [
-        (w.t_start_s + w.t_end_s) / 2.0
+        (float(w.t_start_s) + float(w.t_end_s)) / 2.0
         for w in windows
     ]
 
@@ -238,14 +313,14 @@ def _validate_sequence(
 
 
 # ============================================================
-# 3. DISTANCES TOPOLOGIQUES
+# 3. DISTANCES TOPOLOGIQUES ET MÉTRIQUES
 # ============================================================
 
 def _chebyshev_voxel_distance(
     v1: Voxel3,
     v2: Voxel3,
 ) -> int:
-    """Distance de Tchebychev en trois dimensions."""
+    """Distance de Tchebychev en unités voxel."""
 
     return max(
         abs(v1[0] - v2[0]),
@@ -254,11 +329,29 @@ def _chebyshev_voxel_distance(
     )
 
 
+def _chebyshev_metric_distance(
+    v1: Voxel3,
+    v2: Voxel3,
+    voxel_size_m: VoxelSize3,
+) -> float:
+    """
+    Distance de Tchebychev pondérée par la résolution spatiale.
+
+    Les coordonnées représentent les centres des voxels.
+    """
+
+    return max(
+        abs(v1[0] - v2[0]) * voxel_size_m[0],
+        abs(v1[1] - v2[1]) * voxel_size_m[1],
+        abs(v1[2] - v2[2]) * voxel_size_m[2],
+    )
+
+
 def _min_set_voxel_distance(
     set_a: frozenset[Voxel3],
     set_b: frozenset[Voxel3],
 ) -> int:
-    """Distance minimale entre deux supports voxelisés."""
+    """Distance minimale entre deux supports en unités voxel."""
 
     if not set_a or not set_b:
         raise ValueError("Les supports ne peuvent pas être vides.")
@@ -287,6 +380,43 @@ def _min_set_voxel_distance(
     return int(min_distance)
 
 
+def _min_set_metric_distance(
+    set_a: frozenset[Voxel3],
+    set_b: frozenset[Voxel3],
+    voxel_size_m: VoxelSize3,
+) -> float:
+    """Distance métrique minimale entre deux supports voxelisés."""
+
+    if not set_a or not set_b:
+        raise ValueError("Les supports ne peuvent pas être vides.")
+
+    if not set_a.isdisjoint(set_b):
+        return 0.0
+
+    source, target = (
+        (set_a, set_b)
+        if len(set_a) <= len(set_b)
+        else (set_b, set_a)
+    )
+
+    min_distance = math.inf
+
+    for va in source:
+        for vb in target:
+            distance = _chebyshev_metric_distance(va, vb, voxel_size_m)
+
+            if distance < min_distance:
+                min_distance = distance
+
+            if min_distance == 0.0:
+                return 0.0
+
+    if not math.isfinite(min_distance):
+        raise ValueError("Distance métrique non finie.")
+
+    return min_distance
+
+
 # ============================================================
 # 4. AUDIT CINÉMATIQUE
 # ============================================================
@@ -294,10 +424,40 @@ def _min_set_voxel_distance(
 def audit_centroid_and_propagation(
     windows: Sequence[SpatialWindowSupport],
     max_voxel_adjacency_distance: int = 1,
+    voxel_size_m: float | Sequence[float] | None = None,
+    max_metric_distance_m: float | None = None,
 ) -> CentroidPropagationAudit:
     """
     Évalue la dérive du centroïde et la continuité des supports.
 
+    Paramètres
+    ----------
+    windows :
+        Séquence ordonnée de fenêtres spatiales.
+
+    max_voxel_adjacency_distance :
+        Seuil historique en unités voxel.
+        0 : chevauchement obligatoire.
+        1 : voisinage 26-connecté.
+        2 ou plus : voisinage étendu.
+
+    voxel_size_m :
+        Résolution spatiale en mètres.
+        Valeur scalaire pour une résolution isotrope.
+        Triplet (dx, dy, dz) pour une résolution anisotrope.
+
+        Si fourni, la distance métrique minimale entre les supports
+        est calculée et ajoutée à chaque transition.
+
+    max_metric_distance_m :
+        Seuil de continuité en mètres.
+        Lorsqu'il est fourni, il remplace le seuil voxelique pour
+        classifier la continuité.
+
+        Une résolution voxel_size_m est alors obligatoire.
+
+    Notes
+    -----
     Les transitions ne sont calculées qu'entre deux fenêtres
     consécutives toutes deux actives.
 
@@ -305,10 +465,8 @@ def audit_centroid_and_propagation(
 
     Le temps utilisé est le centre de chaque fenêtre.
 
-    max_voxel_adjacency_distance :
-        0 : chevauchement obligatoire.
-        1 : voisinage 26-connecté.
-        2 ou plus : voisinage étendu.
+    Une vitesse globale de propagation n'est attribuée que si
+    toutes les transitions successives sont continues.
     """
 
     if (
@@ -320,6 +478,26 @@ def audit_centroid_and_propagation(
             "max_voxel_adjacency_distance doit être un entier positif ou nul."
         )
 
+    normalized_voxel_size = _normalize_voxel_size(voxel_size_m)
+
+    if max_metric_distance_m is not None:
+        metric_threshold = _finite_number(
+            max_metric_distance_m,
+            "max_metric_distance_m",
+        )
+
+        if metric_threshold < 0.0:
+            raise ValueError(
+                "max_metric_distance_m doit être positif ou nul."
+            )
+
+        if normalized_voxel_size is None:
+            raise ValueError(
+                "voxel_size_m est obligatoire avec max_metric_distance_m."
+            )
+    else:
+        metric_threshold = None
+
     _validate_sequence(windows)
 
     active_count = sum(bool(w.active_voxels) for w in windows)
@@ -327,18 +505,15 @@ def audit_centroid_and_propagation(
 
     transitions: list[TransitionStepAudit] = []
 
-    total_drift_distance = 0.0
-    total_drift_time = 0.0
+    drift_distances: list[float] = []
+    drift_times: list[float] = []
 
-    total_prop_distance = 0.0
-    total_prop_time = 0.0
+    prop_distances: list[float] = []
+    prop_times: list[float] = []
 
     continuous_count = 0
     disjoint_count = 0
     interrupted_count = 0
-
-    # Une transition n'existe que si les deux fenêtres
-    # successives dans la séquence originale sont actives.
 
     for w0, w1 in zip(windows, windows[1:]):
 
@@ -351,8 +526,8 @@ def audit_centroid_and_propagation(
 
         assert c0 is not None and c1 is not None
 
-        t0 = (w0.t_start_s + w0.t_end_s) / 2.0
-        t1 = (w1.t_start_s + w1.t_end_s) / 2.0
+        t0 = (float(w0.t_start_s) + float(w0.t_end_s)) / 2.0
+        t1 = (float(w1.t_start_s) + float(w1.t_end_s)) / 2.0
 
         dt = t1 - t0
 
@@ -360,9 +535,9 @@ def audit_centroid_and_propagation(
             raise ValueError("Intervalle temporel invalide.")
 
         distance = math.hypot(
-            c1[0] - c0[0],
-            c1[1] - c0[1],
-            c1[2] - c0[2],
+            float(c1[0]) - float(c0[0]),
+            float(c1[1]) - float(c0[1]),
+            float(c1[2]) - float(c0[2]),
         )
 
         if not math.isfinite(distance):
@@ -373,8 +548,8 @@ def audit_centroid_and_propagation(
         if not math.isfinite(drift_speed):
             raise ValueError("Vitesse barycentrique non finie.")
 
-        total_drift_distance += distance
-        total_drift_time += dt
+        drift_distances.append(distance)
+        drift_times.append(dt)
 
         intersection = len(w0.active_voxels & w1.active_voxels)
 
@@ -383,44 +558,75 @@ def audit_centroid_and_propagation(
             w1.active_voxels,
         )
 
-        is_continuous = (
-            min_voxel_distance <= max_voxel_adjacency_distance
-        )
+        min_metric_distance = None
+
+        if normalized_voxel_size is not None:
+            min_metric_distance = _min_set_metric_distance(
+                w0.active_voxels,
+                w1.active_voxels,
+                normalized_voxel_size,
+            )
+
+        if metric_threshold is not None:
+            is_continuous = (
+                min_metric_distance is not None
+                and min_metric_distance <= metric_threshold
+            )
+            threshold_description = (
+                f"Seuil métrique : {metric_threshold} m."
+            )
+        else:
+            is_continuous = (
+                min_voxel_distance <= max_voxel_adjacency_distance
+            )
+            threshold_description = (
+                f"Seuil voxelique : {max_voxel_adjacency_distance}."
+            )
 
         if is_continuous:
 
             continuous_count += 1
 
-            total_prop_distance += distance
-            total_prop_time += dt
+            prop_distances.append(distance)
+            prop_times.append(dt)
 
-            # Estimation conditionnelle :
-            # ce résultat ne démontre pas une propagation physique.
             propagation_speed = drift_speed
-
             classification = "continuous_support_transition"
 
             note = (
-                "Continuité topologique établie. "
+                "Continuité spatiale établie selon le seuil choisi. "
                 "La vitesse est une estimation géométrique conditionnelle, "
                 "et non une preuve de propagation biologique. "
                 f"Distance voxelique : {min_voxel_distance}. "
-                f"Intersection : {intersection}."
+                f"Intersection : {intersection}. "
+                f"{threshold_description}"
             )
+
+            if min_metric_distance is not None:
+                note += (
+                    f" Distance métrique minimale : "
+                    f"{min_metric_distance:.9g} m."
+                )
 
         else:
 
             disjoint_count += 1
             propagation_speed = None
-
             classification = "disjoint_drift"
 
             note = (
-                "Supports spatialement disjoints. "
+                "Supports spatialement discontinus selon le seuil choisi. "
                 "Dérive barycentrique mesurable, "
                 "mais propagation continue indéterminée. "
-                f"Distance voxelique : {min_voxel_distance}."
+                f"Distance voxelique : {min_voxel_distance}. "
+                f"{threshold_description}"
             )
+
+            if min_metric_distance is not None:
+                note += (
+                    f" Distance métrique minimale : "
+                    f"{min_metric_distance:.9g} m."
+                )
 
         transitions.append(
             TransitionStepAudit(
@@ -432,6 +638,7 @@ def audit_centroid_and_propagation(
                 is_spatially_continuous=is_continuous,
                 intersection_voxel_count=intersection,
                 min_voxel_chebyshev_distance=min_voxel_distance,
+                min_support_distance_m=min_metric_distance,
                 propagation_speed_m_per_s=propagation_speed,
                 classification=classification,
                 note=note,
@@ -440,15 +647,17 @@ def audit_centroid_and_propagation(
 
     step_count = len(transitions)
 
+    total_drift_distance = math.fsum(drift_distances)
+    total_drift_time = math.fsum(drift_times)
+
+    total_prop_distance = math.fsum(prop_distances)
+    total_prop_time = math.fsum(prop_times)
+
     mean_drift_speed = (
         total_drift_distance / total_drift_time
         if total_drift_time > 0.0
         else None
     )
-
-    # Une vitesse globale n'est produite que si toutes les
-    # transitions temporelles de la séquence sont continues,
-    # sans fenêtre inactive ni transition disjointe.
 
     complete_chain = (
         step_count == len(windows) - 1
@@ -459,9 +668,7 @@ def audit_centroid_and_propagation(
     )
 
     if complete_chain and total_prop_time > 0.0:
-
         mean_prop_speed = total_prop_distance / total_prop_time
-
     else:
         mean_prop_speed = None
 
@@ -491,8 +698,8 @@ def audit_centroid_and_propagation(
         verdict = "TRAJECTOIRE_HYBRIDE_DISCONTINUE"
 
         note = (
-            "Combinaison de transitions topologiquement continues "
-            "et de sauts entre supports disjoints. "
+            "Combinaison de transitions spatialement continues "
+            "et de transitions discontinues. "
             "Aucune vitesse globale de propagation n'est attribuée."
         )
 
@@ -501,8 +708,8 @@ def audit_centroid_and_propagation(
         verdict = "DÉRIVE_DISJOINTE_PURE"
 
         note = (
-            "Toutes les transitions analysables relient des "
-            "supports disjoints. La dérive barycentrique est mesurable, "
+            "Toutes les transitions analysables dépassent le seuil "
+            "de continuité choisi. La dérive barycentrique est mesurable, "
             "mais la propagation continue n'est pas établie."
         )
 
@@ -511,15 +718,15 @@ def audit_centroid_and_propagation(
         verdict = "CONTINUITÉ_TOPOLOGIQUE_VALIDÉE"
 
         note = (
-            "Continuité topologique établie entre les fenêtres "
-            "successives. L'estimation cinématique reste conditionnelle "
+            "Continuité spatiale établie entre les fenêtres "
+            "successives selon le seuil choisi. "
+            "L'estimation cinématique reste conditionnelle "
             "et ne démontre pas une propagation biologique."
         )
 
     else:
 
         verdict = "INSUFFISANT"
-
         note = "Aucune transition exploitable."
 
     return CentroidPropagationAudit(
@@ -546,6 +753,9 @@ def audit_centroid_and_propagation(
 
         verdict=verdict,
         note=note,
+
+        voxel_size_m=normalized_voxel_size,
+        max_metric_distance_m=metric_threshold,
     )
 
 
@@ -908,6 +1118,125 @@ class TestCentroidPropagationAudit(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             audit_centroid_and_propagation(windows)
+
+    def test_21_isotropic_metric_distance(self):
+        windows = [
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)], (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(2, 0, 0)], (0.02, 0.0, 0.0),
+            ),
+        ]
+
+        result = audit_centroid_and_propagation(
+            windows,
+            voxel_size_m=0.005,
+        )
+
+        self.assertAlmostEqual(
+            result.transitions[0].min_support_distance_m,
+            0.01,
+        )
+
+        self.assertFalse(
+            result.transitions[0].is_spatially_continuous
+        )
+
+    def test_22_metric_threshold_controls_continuity(self):
+        windows = [
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)], (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(2, 0, 0)], (0.02, 0.0, 0.0),
+            ),
+        ]
+
+        result = audit_centroid_and_propagation(
+            windows,
+            voxel_size_m=0.005,
+            max_metric_distance_m=0.01,
+        )
+
+        self.assertTrue(
+            result.transitions[0].is_spatially_continuous
+        )
+        self.assertEqual(result.continuous_step_count, 1)
+        self.assertAlmostEqual(
+            result.transitions[0].min_support_distance_m,
+            0.01,
+        )
+
+    def test_23_anisotropic_metric_distance(self):
+        windows = [
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)], (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(1, 1, 1)], (0.01, 0.01, 0.01),
+            ),
+        ]
+
+        result = audit_centroid_and_propagation(
+            windows,
+            voxel_size_m=(0.001, 0.002, 0.004),
+            max_metric_distance_m=0.004,
+        )
+
+        self.assertAlmostEqual(
+            result.transitions[0].min_support_distance_m,
+            0.004,
+        )
+        self.assertTrue(
+            result.transitions[0].is_spatially_continuous
+        )
+
+    def test_24_metric_threshold_requires_resolution(self):
+        w = self.make_window(
+            0, 0.0, 0.1,
+            [(0, 0, 0)], (0.0, 0.0, 0.0),
+        )
+
+        with self.assertRaises(ValueError):
+            audit_centroid_and_propagation(
+                [w],
+                max_metric_distance_m=0.001,
+            )
+
+    def test_25_invalid_voxel_resolution_rejected(self):
+        w = self.make_window(
+            0, 0.0, 0.1,
+            [(0, 0, 0)], (0.0, 0.0, 0.0),
+        )
+
+        with self.assertRaises(ValueError):
+            audit_centroid_and_propagation(
+                [w],
+                voxel_size_m=(0.001, 0.0, 0.001),
+            )
+
+    def test_26_negative_window_indices_are_allowed(self):
+        windows = [
+            self.make_window(
+                -2, 0.0, 0.1,
+                [(0, 0, 0)], (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                -1, 0.1, 0.2,
+                [(1, 0, 0)], (0.01, 0.0, 0.0),
+            ),
+        ]
+
+        result = audit_centroid_and_propagation(windows)
+
+        self.assertEqual(result.step_count, 1)
 
 
 if __name__ == "__main__":
