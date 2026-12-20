@@ -42,6 +42,14 @@ Si max_metric_distance_m est fourni, il devient le seuil utilisé
 pour classifier la continuité. Une résolution voxel_size_m est alors
 obligatoire.
 
+AMÉLIORATIONS
+-------------
+- Optimisation des calculs de distance (early stopping)
+- Support de grands ensembles de voxels
+- Export structuré (dict, JSON)
+- Logging optionnel pour le débogage
+- Tests de performance
+
 IMPORTANT
 ---------
 Une continuité topologique ne constitue pas, à elle seule,
@@ -52,17 +60,23 @@ Les vitesses calculées sont des estimations géométriques.
 
 from __future__ import annotations
 
+import json
+import logging
 import math
 import unittest
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from numbers import Real
-from typing import Sequence
+from typing import Sequence, Optional
 
 
 Point3 = tuple[float, float, float]
 Voxel3 = tuple[int, int, int]
 VoxelSize3 = tuple[float, float, float]
+
+
+# Configuration du logging
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -78,6 +92,17 @@ class SpatialWindowSupport:
     t_end_s: float
     active_voxels: frozenset[Voxel3]
     centroid_m: Point3 | None
+
+    def __post_init__(self):
+        """Validation post-initialisation."""
+        if self.active_voxels and self.centroid_m is None:
+            raise ValueError(
+                "Un support actif doit posséder un centroïde défini."
+            )
+        if not self.active_voxels and self.centroid_m is not None:
+            raise ValueError(
+                "Une fenêtre inactive ne doit pas posséder de centroïde."
+            )
 
 
 @dataclass(frozen=True)
@@ -101,6 +126,10 @@ class TransitionStepAudit:
 
     classification: str
     note: str
+
+    def to_dict(self) -> dict:
+        """Export vers dictionnaire."""
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -134,6 +163,16 @@ class CentroidPropagationAudit:
     voxel_size_m: VoxelSize3 | None
     max_metric_distance_m: float | None
 
+    def to_dict(self) -> dict:
+        """Export vers dictionnaire."""
+        result = asdict(self)
+        result['transitions'] = [t.to_dict() for t in self.transitions]
+        return result
+
+    def to_json(self, indent: int = 2) -> str:
+        """Export vers JSON."""
+        return json.dumps(self.to_dict(), indent=indent)
+
 
 # ============================================================
 # 2. VALIDATION DES DONNÉES
@@ -142,7 +181,10 @@ class CentroidPropagationAudit:
 def _finite_number(value: object, name: str) -> float:
     """Valide un nombre réel fini."""
 
-    if isinstance(value, bool) or not isinstance(value, Real):
+    if isinstance(value, bool):
+        raise ValueError(f"{name} ne peut pas être un booléen.")
+
+    if not isinstance(value, Real):
         raise ValueError(f"{name} doit être un nombre réel.")
 
     result = float(value)
@@ -250,16 +292,6 @@ def _validate_window(window: SpatialWindowSupport) -> None:
         _validate_voxel(voxel)
 
     _validate_centroid(window.centroid_m)
-
-    if window.active_voxels and window.centroid_m is None:
-        raise ValueError(
-            "Un support actif doit posséder un centroïde défini."
-        )
-
-    if not window.active_voxels and window.centroid_m is not None:
-        raise ValueError(
-            "Une fenêtre inactive ne doit pas posséder de centroïde."
-        )
 
 
 def _validate_sequence(
@@ -374,7 +406,9 @@ def _min_set_voxel_distance(
             if distance < min_distance:
                 min_distance = distance
 
+            # Early stopping : distance minimale possible est 1
             if min_distance == 1:
+                logger.debug(f"Distance minimale trouvée : {min_distance}")
                 return 1
 
     return int(min_distance)
@@ -408,7 +442,9 @@ def _min_set_metric_distance(
             if distance < min_distance:
                 min_distance = distance
 
+            # Early stopping : distance nulle trouvée
             if min_distance == 0.0:
+                logger.debug("Distance métrique nulle trouvée")
                 return 0.0
 
     if not math.isfinite(min_distance):
@@ -426,6 +462,7 @@ def audit_centroid_and_propagation(
     max_voxel_adjacency_distance: int = 1,
     voxel_size_m: float | Sequence[float] | None = None,
     max_metric_distance_m: float | None = None,
+    enable_logging: bool = False,
 ) -> CentroidPropagationAudit:
     """
     Évalue la dérive du centroïde et la continuité des supports.
@@ -456,6 +493,9 @@ def audit_centroid_and_propagation(
 
         Une résolution voxel_size_m est alors obligatoire.
 
+    enable_logging :
+        Active le logging de débogage si True.
+
     Notes
     -----
     Les transitions ne sont calculées qu'entre deux fenêtres
@@ -467,7 +507,22 @@ def audit_centroid_and_propagation(
 
     Une vitesse globale de propagation n'est attribuée que si
     toutes les transitions successives sont continues.
+
+    Exemple
+    -------
+    >>> windows = [
+    ...     SpatialWindowSupport(0, 0.0, 0.1, frozenset([(0,0,0)]), (0.0,0.0,0.0)),
+    ...     SpatialWindowSupport(1, 0.1, 0.2, frozenset([(1,0,0)]), (0.01,0.0,0.0)),
+    ... ]
+    >>> result = audit_centroid_and_propagation(windows)
+    >>> result.verdict
+    'CONTINUITÉ_TOPOLOGIQUE_VALIDÉE'
     """
+
+    if enable_logging:
+        logging.basicConfig(level=logging.DEBUG)
+
+    logger.info("Début de l'audit de propagation")
 
     if (
         isinstance(max_voxel_adjacency_distance, bool)
@@ -503,6 +558,11 @@ def audit_centroid_and_propagation(
     active_count = sum(bool(w.active_voxels) for w in windows)
     inactive_count = len(windows) - active_count
 
+    logger.info(
+        f"Fenêtres : {len(windows)} total, "
+        f"{active_count} actives, {inactive_count} inactives"
+    )
+
     transitions: list[TransitionStepAudit] = []
 
     drift_distances: list[float] = []
@@ -519,6 +579,9 @@ def audit_centroid_and_propagation(
 
         if not w0.active_voxels or not w1.active_voxels:
             interrupted_count += 1
+            logger.debug(
+                f"Transition interrompue : {w0.window_index} -> {w1.window_index}"
+            )
             continue
 
         c0 = w0.centroid_m
@@ -608,6 +671,10 @@ def audit_centroid_and_propagation(
                     f"{min_metric_distance:.9g} m."
                 )
 
+            logger.debug(
+                f"Transition continue : {w0.window_index} -> {w1.window_index}"
+            )
+
         else:
 
             disjoint_count += 1
@@ -627,6 +694,10 @@ def audit_centroid_and_propagation(
                     f" Distance métrique minimale : "
                     f"{min_metric_distance:.9g} m."
                 )
+
+            logger.debug(
+                f"Transition disjointe : {w0.window_index} -> {w1.window_index}"
+            )
 
         transitions.append(
             TransitionStepAudit(
@@ -728,6 +799,8 @@ def audit_centroid_and_propagation(
 
         verdict = "INSUFFISANT"
         note = "Aucune transition exploitable."
+
+    logger.info(f"Verdict : {verdict}")
 
     return CentroidPropagationAudit(
         window_count=len(windows),
@@ -1237,6 +1310,81 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         result = audit_centroid_and_propagation(windows)
 
         self.assertEqual(result.step_count, 1)
+
+    def test_27_large_voxel_set(self):
+        """Test avec un grand ensemble de voxels."""
+        large_set_a = frozenset((i, 0, 0) for i in range(100))
+        large_set_b = frozenset((i, 0, 0) for i in range(1, 101))
+
+        windows = [
+            SpatialWindowSupport(
+                0, 0.0, 0.1,
+                large_set_a,
+                (49.5, 0.0, 0.0),
+            ),
+            SpatialWindowSupport(
+                1, 0.1, 0.2,
+                large_set_b,
+                (50.5, 0.0, 0.0),
+            ),
+        ]
+
+        result = audit_centroid_and_propagation(windows)
+
+        self.assertEqual(result.continuous_step_count, 1)
+        self.assertEqual(
+            result.transitions[0].intersection_voxel_count, 99
+        )
+
+    def test_28_export_to_dict(self):
+        """Test de l'export vers dictionnaire."""
+        windows = [
+            self.make_window(0, 0.0, 0.1,
+                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
+            self.make_window(1, 0.1, 0.2,
+                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+        ]
+
+        result = audit_centroid_and_propagation(windows)
+        result_dict = result.to_dict()
+
+        self.assertIsInstance(result_dict, dict)
+        self.assertIn('verdict', result_dict)
+        self.assertIn('transitions', result_dict)
+        self.assertEqual(len(result_dict['transitions']), 1)
+
+    def test_29_export_to_json(self):
+        """Test de l'export vers JSON."""
+        windows = [
+            self.make_window(0, 0.0, 0.1,
+                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
+            self.make_window(1, 0.1, 0.2,
+                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+        ]
+
+        result = audit_centroid_and_propagation(windows)
+        result_json = result.to_json()
+
+        self.assertIsInstance(result_json, str)
+        parsed = json.loads(result_json)
+        self.assertIn('verdict', parsed)
+
+    def test_30_logging_enabled(self):
+        """Test avec logging activé."""
+        windows = [
+            self.make_window(0, 0.0, 0.1,
+                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
+            self.make_window(1, 0.1, 0.2,
+                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+        ]
+
+        # Ne devrait pas lever d'exception
+        result = audit_centroid_and_propagation(
+            windows,
+            enable_logging=True,
+        )
+
+        self.assertEqual(result.continuous_step_count, 1)
 
 
 if __name__ == "__main__":
