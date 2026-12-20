@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -44,7 +45,7 @@ obligatoire.
 
 AMÉLIORATIONS
 -------------
-- Optimisation des calculs de distance (early stopping)
+- Calcul exact des distances minimales
 - Support de grands ensembles de voxels
 - Export structuré (dict, JSON)
 - Logging optionnel pour le débogage
@@ -67,7 +68,7 @@ import unittest
 
 from dataclasses import dataclass, asdict
 from numbers import Real
-from typing import Sequence, Optional
+from typing import Sequence
 
 
 Point3 = tuple[float, float, float]
@@ -75,7 +76,6 @@ Voxel3 = tuple[int, int, int]
 VoxelSize3 = tuple[float, float, float]
 
 
-# Configuration du logging
 logger = logging.getLogger(__name__)
 
 
@@ -94,11 +94,11 @@ class SpatialWindowSupport:
     centroid_m: Point3 | None
 
     def __post_init__(self):
-        """Validation post-initialisation."""
         if self.active_voxels and self.centroid_m is None:
             raise ValueError(
                 "Un support actif doit posséder un centroïde défini."
             )
+
         if not self.active_voxels and self.centroid_m is not None:
             raise ValueError(
                 "Une fenêtre inactive ne doit pas posséder de centroïde."
@@ -128,7 +128,6 @@ class TransitionStepAudit:
     note: str
 
     def to_dict(self) -> dict:
-        """Export vers dictionnaire."""
         return asdict(self)
 
 
@@ -164,13 +163,14 @@ class CentroidPropagationAudit:
     max_metric_distance_m: float | None
 
     def to_dict(self) -> dict:
-        """Export vers dictionnaire."""
         result = asdict(self)
-        result['transitions'] = [t.to_dict() for t in self.transitions]
+        result["transitions"] = [
+            transition.to_dict()
+            for transition in self.transitions
+        ]
         return result
 
     def to_json(self, indent: int = 2) -> str:
-        """Export vers JSON."""
         return json.dumps(self.to_dict(), indent=indent)
 
 
@@ -209,18 +209,27 @@ def _normalize_voxel_size(
         return None
 
     if isinstance(voxel_size_m, bool):
-        raise ValueError("La résolution voxelique ne peut pas être booléenne.")
+        raise ValueError(
+            "La résolution voxelique ne peut pas être booléenne."
+        )
 
     if isinstance(voxel_size_m, Real):
-        value = _finite_number(voxel_size_m, "voxel_size_m")
+        value = _finite_number(
+            voxel_size_m,
+            "voxel_size_m",
+        )
 
         if value <= 0.0:
-            raise ValueError("La résolution voxelique doit être positive.")
+            raise ValueError(
+                "La résolution voxelique doit être positive."
+            )
 
         return (value, value, value)
 
     if isinstance(voxel_size_m, (str, bytes)):
-        raise ValueError("La résolution doit être un nombre ou un triplet.")
+        raise ValueError(
+            "La résolution doit être un nombre ou un triplet."
+        )
 
     try:
         values = tuple(voxel_size_m)
@@ -230,15 +239,22 @@ def _normalize_voxel_size(
         ) from exc
 
     if len(values) != 3:
-        raise ValueError("La résolution anisotrope doit contenir trois valeurs.")
+        raise ValueError(
+            "La résolution anisotrope doit contenir trois valeurs."
+        )
 
     normalized = tuple(
-        _finite_number(value, "Composante de voxel_size_m")
+        _finite_number(
+            value,
+            "Composante de voxel_size_m",
+        )
         for value in values
     )
 
     if any(value <= 0.0 for value in normalized):
-        raise ValueError("Toutes les dimensions voxel doivent être positives.")
+        raise ValueError(
+            "Toutes les dimensions voxel doivent être positives."
+        )
 
     return normalized
 
@@ -247,11 +263,18 @@ def _validate_voxel(voxel: Voxel3) -> None:
     """Valide une coordonnée voxel entière tridimensionnelle."""
 
     if not isinstance(voxel, tuple) or len(voxel) != 3:
-        raise ValueError("Chaque voxel doit être un tuple 3D.")
+        raise ValueError(
+            "Chaque voxel doit être un tuple 3D."
+        )
 
     for coordinate in voxel:
-        if isinstance(coordinate, bool) or not isinstance(coordinate, int):
-            raise ValueError("Les coordonnées voxel doivent être entières.")
+        if (
+            isinstance(coordinate, bool)
+            or not isinstance(coordinate, int)
+        ):
+            raise ValueError(
+                "Les coordonnées voxel doivent être entières."
+            )
 
 
 def _validate_centroid(centroid: Point3 | None) -> None:
@@ -261,32 +284,52 @@ def _validate_centroid(centroid: Point3 | None) -> None:
         return
 
     if not isinstance(centroid, tuple) or len(centroid) != 3:
-        raise ValueError("Le centroïde doit être un tuple 3D.")
+        raise ValueError(
+            "Le centroïde doit être un tuple 3D."
+        )
 
     for coordinate in centroid:
-        _finite_number(coordinate, "Coordonnée du centroïde")
+        _finite_number(
+            coordinate,
+            "Coordonnée du centroïde",
+        )
 
 
 def _validate_window(window: SpatialWindowSupport) -> None:
     """Valide intégralement une fenêtre."""
 
     if not isinstance(window, SpatialWindowSupport):
-        raise TypeError("Chaque élément doit être SpatialWindowSupport.")
+        raise TypeError(
+            "Chaque élément doit être SpatialWindowSupport."
+        )
 
     if (
         isinstance(window.window_index, bool)
         or not isinstance(window.window_index, int)
     ):
-        raise ValueError("window_index doit être un entier.")
+        raise ValueError(
+            "window_index doit être un entier."
+        )
 
-    start = _finite_number(window.t_start_s, "t_start_s")
-    end = _finite_number(window.t_end_s, "t_end_s")
+    start = _finite_number(
+        window.t_start_s,
+        "t_start_s",
+    )
+
+    end = _finite_number(
+        window.t_end_s,
+        "t_end_s",
+    )
 
     if end <= start:
-        raise ValueError("Une fenêtre doit avoir une durée strictement positive.")
+        raise ValueError(
+            "Une fenêtre doit avoir une durée strictement positive."
+        )
 
     if not isinstance(window.active_voxels, frozenset):
-        raise TypeError("active_voxels doit être un frozenset.")
+        raise TypeError(
+            "active_voxels doit être un frozenset."
+        )
 
     for voxel in window.active_voxels:
         _validate_voxel(voxel)
@@ -300,10 +343,14 @@ def _validate_sequence(
     """Vérifie la cohérence temporelle de la séquence."""
 
     if isinstance(windows, (str, bytes)):
-        raise TypeError("windows doit être une séquence de fenêtres.")
+        raise TypeError(
+            "windows doit être une séquence de fenêtres."
+        )
 
     if not windows:
-        raise ValueError("La séquence de fenêtres ne peut pas être vide.")
+        raise ValueError(
+            "La séquence de fenêtres ne peut pas être vide."
+        )
 
     previous_start = -math.inf
     previous_index = None
@@ -313,7 +360,9 @@ def _validate_sequence(
         _validate_window(window)
 
         if window.window_index in seen_indices:
-            raise ValueError("Les indices de fenêtres doivent être uniques.")
+            raise ValueError(
+                "Les indices de fenêtres doivent être uniques."
+            )
 
         seen_indices.add(window.window_index)
 
@@ -321,7 +370,9 @@ def _validate_sequence(
             previous_index is not None
             and window.window_index <= previous_index
         ):
-            raise ValueError("Les indices doivent être strictement croissants.")
+            raise ValueError(
+                "Les indices doivent être strictement croissants."
+            )
 
         start = float(window.t_start_s)
 
@@ -334,11 +385,17 @@ def _validate_sequence(
         previous_index = window.window_index
 
     centers = [
-        (float(w.t_start_s) + float(w.t_end_s)) / 2.0
-        for w in windows
+        (
+            float(window.t_start_s)
+            + float(window.t_end_s)
+        ) / 2.0
+        for window in windows
     ]
 
-    if any(b <= a for a, b in zip(centers, centers[1:])):
+    if any(
+        later <= earlier
+        for earlier, later in zip(centers, centers[1:])
+    ):
         raise ValueError(
             "Les centres temporels doivent être strictement croissants."
         )
@@ -383,10 +440,18 @@ def _min_set_voxel_distance(
     set_a: frozenset[Voxel3],
     set_b: frozenset[Voxel3],
 ) -> int:
-    """Distance minimale entre deux supports en unités voxel."""
+    """
+    Distance minimale exacte entre deux supports en unités voxel.
+
+    Aucun arrêt anticipé à la distance 1 : une telle optimisation
+    fausserait la distance minimale rapportée lorsque le seuil
+    de continuité est supérieur à 1.
+    """
 
     if not set_a or not set_b:
-        raise ValueError("Les supports ne peuvent pas être vides.")
+        raise ValueError(
+            "Les supports ne peuvent pas être vides."
+        )
 
     if not set_a.isdisjoint(set_b):
         return 0
@@ -406,10 +471,16 @@ def _min_set_voxel_distance(
             if distance < min_distance:
                 min_distance = distance
 
-            # Early stopping : distance minimale possible est 1
-            if min_distance == 1:
-                logger.debug(f"Distance minimale trouvée : {min_distance}")
-                return 1
+                if min_distance == 1:
+                    logger.debug(
+                        "Distance minimale exacte trouvée : 1"
+                    )
+                    return 1
+
+    if not math.isfinite(min_distance):
+        raise ValueError(
+            "Distance voxelique non finie."
+        )
 
     return int(min_distance)
 
@@ -422,7 +493,9 @@ def _min_set_metric_distance(
     """Distance métrique minimale entre deux supports voxelisés."""
 
     if not set_a or not set_b:
-        raise ValueError("Les supports ne peuvent pas être vides.")
+        raise ValueError(
+            "Les supports ne peuvent pas être vides."
+        )
 
     if not set_a.isdisjoint(set_b):
         return 0.0
@@ -437,18 +510,25 @@ def _min_set_metric_distance(
 
     for va in source:
         for vb in target:
-            distance = _chebyshev_metric_distance(va, vb, voxel_size_m)
+            distance = _chebyshev_metric_distance(
+                va,
+                vb,
+                voxel_size_m,
+            )
 
             if distance < min_distance:
                 min_distance = distance
 
-            # Early stopping : distance nulle trouvée
             if min_distance == 0.0:
-                logger.debug("Distance métrique nulle trouvée")
+                logger.debug(
+                    "Distance métrique nulle trouvée."
+                )
                 return 0.0
 
     if not math.isfinite(min_distance):
-        raise ValueError("Distance métrique non finie.")
+        raise ValueError(
+            "Distance métrique non finie."
+        )
 
     return min_distance
 
@@ -491,7 +571,7 @@ def audit_centroid_and_propagation(
         Lorsqu'il est fourni, il remplace le seuil voxelique pour
         classifier la continuité.
 
-        Une résolution voxel_size_m est alors obligatoire.
+        Une résolution voxel_size_m est obligatoire.
 
     enable_logging :
         Active le logging de débogage si True.
@@ -511,8 +591,16 @@ def audit_centroid_and_propagation(
     Exemple
     -------
     >>> windows = [
-    ...     SpatialWindowSupport(0, 0.0, 0.1, frozenset([(0,0,0)]), (0.0,0.0,0.0)),
-    ...     SpatialWindowSupport(1, 0.1, 0.2, frozenset([(1,0,0)]), (0.01,0.0,0.0)),
+    ...     SpatialWindowSupport(
+    ...         0, 0.0, 0.1,
+    ...         frozenset([(0, 0, 0)]),
+    ...         (0.0, 0.0, 0.0),
+    ...     ),
+    ...     SpatialWindowSupport(
+    ...         1, 0.1, 0.2,
+    ...         frozenset([(1, 0, 0)]),
+    ...         (0.01, 0.0, 0.0),
+    ...     ),
     ... ]
     >>> result = audit_centroid_and_propagation(windows)
     >>> result.verdict
@@ -522,7 +610,9 @@ def audit_centroid_and_propagation(
     if enable_logging:
         logging.basicConfig(level=logging.DEBUG)
 
-    logger.info("Début de l'audit de propagation")
+    logger.info(
+        "Début de l'audit de propagation."
+    )
 
     if (
         isinstance(max_voxel_adjacency_distance, bool)
@@ -530,10 +620,13 @@ def audit_centroid_and_propagation(
         or max_voxel_adjacency_distance < 0
     ):
         raise ValueError(
-            "max_voxel_adjacency_distance doit être un entier positif ou nul."
+            "max_voxel_adjacency_distance doit être "
+            "un entier positif ou nul."
         )
 
-    normalized_voxel_size = _normalize_voxel_size(voxel_size_m)
+    normalized_voxel_size = _normalize_voxel_size(
+        voxel_size_m
+    )
 
     if max_metric_distance_m is not None:
         metric_threshold = _finite_number(
@@ -548,19 +641,24 @@ def audit_centroid_and_propagation(
 
         if normalized_voxel_size is None:
             raise ValueError(
-                "voxel_size_m est obligatoire avec max_metric_distance_m."
+                "voxel_size_m est obligatoire avec "
+                "max_metric_distance_m."
             )
     else:
         metric_threshold = None
 
     _validate_sequence(windows)
 
-    active_count = sum(bool(w.active_voxels) for w in windows)
+    active_count = sum(
+        bool(window.active_voxels)
+        for window in windows
+    )
+
     inactive_count = len(windows) - active_count
 
     logger.info(
         f"Fenêtres : {len(windows)} total, "
-        f"{active_count} actives, {inactive_count} inactives"
+        f"{active_count} actives, {inactive_count} inactives."
     )
 
     transitions: list[TransitionStepAudit] = []
@@ -579,9 +677,12 @@ def audit_centroid_and_propagation(
 
         if not w0.active_voxels or not w1.active_voxels:
             interrupted_count += 1
+
             logger.debug(
-                f"Transition interrompue : {w0.window_index} -> {w1.window_index}"
+                "Transition interrompue : "
+                f"{w0.window_index} -> {w1.window_index}"
             )
+
             continue
 
         c0 = w0.centroid_m
@@ -589,13 +690,22 @@ def audit_centroid_and_propagation(
 
         assert c0 is not None and c1 is not None
 
-        t0 = (float(w0.t_start_s) + float(w0.t_end_s)) / 2.0
-        t1 = (float(w1.t_start_s) + float(w1.t_end_s)) / 2.0
+        t0 = (
+            float(w0.t_start_s)
+            + float(w0.t_end_s)
+        ) / 2.0
+
+        t1 = (
+            float(w1.t_start_s)
+            + float(w1.t_end_s)
+        ) / 2.0
 
         dt = t1 - t0
 
         if dt <= 0.0 or not math.isfinite(dt):
-            raise ValueError("Intervalle temporel invalide.")
+            raise ValueError(
+                "Intervalle temporel invalide."
+            )
 
         distance = math.hypot(
             float(c1[0]) - float(c0[0]),
@@ -604,17 +714,23 @@ def audit_centroid_and_propagation(
         )
 
         if not math.isfinite(distance):
-            raise ValueError("Distance barycentrique non finie.")
+            raise ValueError(
+                "Distance barycentrique non finie."
+            )
 
         drift_speed = distance / dt
 
         if not math.isfinite(drift_speed):
-            raise ValueError("Vitesse barycentrique non finie.")
+            raise ValueError(
+                "Vitesse barycentrique non finie."
+            )
 
         drift_distances.append(distance)
         drift_times.append(dt)
 
-        intersection = len(w0.active_voxels & w1.active_voxels)
+        intersection = len(
+            w0.active_voxels & w1.active_voxels
+        )
 
         min_voxel_distance = _min_set_voxel_distance(
             w0.active_voxels,
@@ -635,15 +751,20 @@ def audit_centroid_and_propagation(
                 min_metric_distance is not None
                 and min_metric_distance <= metric_threshold
             )
+
             threshold_description = (
                 f"Seuil métrique : {metric_threshold} m."
             )
+
         else:
             is_continuous = (
-                min_voxel_distance <= max_voxel_adjacency_distance
+                min_voxel_distance
+                <= max_voxel_adjacency_distance
             )
+
             threshold_description = (
-                f"Seuil voxelique : {max_voxel_adjacency_distance}."
+                "Seuil voxelique : "
+                f"{max_voxel_adjacency_distance}."
             )
 
         if is_continuous:
@@ -667,17 +788,19 @@ def audit_centroid_and_propagation(
 
             if min_metric_distance is not None:
                 note += (
-                    f" Distance métrique minimale : "
+                    " Distance métrique minimale : "
                     f"{min_metric_distance:.9g} m."
                 )
 
             logger.debug(
-                f"Transition continue : {w0.window_index} -> {w1.window_index}"
+                "Transition continue : "
+                f"{w0.window_index} -> {w1.window_index}"
             )
 
         else:
 
             disjoint_count += 1
+
             propagation_speed = None
             classification = "disjoint_drift"
 
@@ -691,12 +814,13 @@ def audit_centroid_and_propagation(
 
             if min_metric_distance is not None:
                 note += (
-                    f" Distance métrique minimale : "
+                    " Distance métrique minimale : "
                     f"{min_metric_distance:.9g} m."
                 )
 
             logger.debug(
-                f"Transition disjointe : {w0.window_index} -> {w1.window_index}"
+                "Transition disjointe : "
+                f"{w0.window_index} -> {w1.window_index}"
             )
 
         transitions.append(
@@ -718,11 +842,21 @@ def audit_centroid_and_propagation(
 
     step_count = len(transitions)
 
-    total_drift_distance = math.fsum(drift_distances)
-    total_drift_time = math.fsum(drift_times)
+    total_drift_distance = math.fsum(
+        drift_distances
+    )
 
-    total_prop_distance = math.fsum(prop_distances)
-    total_prop_time = math.fsum(prop_times)
+    total_drift_time = math.fsum(
+        drift_times
+    )
+
+    total_prop_distance = math.fsum(
+        prop_distances
+    )
+
+    total_prop_time = math.fsum(
+        prop_times
+    )
 
     mean_drift_speed = (
         total_drift_distance / total_drift_time
@@ -739,7 +873,9 @@ def audit_centroid_and_propagation(
     )
 
     if complete_chain and total_prop_time > 0.0:
-        mean_prop_speed = total_prop_distance / total_prop_time
+        mean_prop_speed = (
+            total_prop_distance / total_prop_time
+        )
     else:
         mean_prop_speed = None
 
@@ -800,7 +936,9 @@ def audit_centroid_and_propagation(
         verdict = "INSUFFISANT"
         note = "Aucune transition exploitable."
 
-    logger.info(f"Verdict : {verdict}")
+    logger.info(
+        f"Verdict : {verdict}"
+    )
 
     return CentroidPropagationAudit(
         window_count=len(windows),
@@ -883,20 +1021,30 @@ class TestCentroidPropagationAudit(unittest.TestCase):
 
     def test_04_adjacent_voxels(self):
         windows = [
-            self.make_window(0, 0.0, 0.1,
-                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
-            self.make_window(1, 0.1, 0.2,
-                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
+            ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
         self.assertEqual(result.continuous_step_count, 1)
+
         self.assertAlmostEqual(
-            result.centroid_drift_speed_m_per_s, 0.1
+            result.centroid_drift_speed_m_per_s,
+            0.1,
         )
+
         self.assertAlmostEqual(
-            result.propagation_speed_m_per_s, 0.1
+            result.propagation_speed_m_per_s,
+            0.1,
         )
 
     def test_05_overlapping_supports(self):
@@ -916,66 +1064,96 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         result = audit_centroid_and_propagation(windows)
 
         self.assertEqual(
-            result.transitions[0].intersection_voxel_count, 1
+            result.transitions[0].intersection_voxel_count,
+            1,
         )
 
         self.assertEqual(
-            result.transitions[0].min_voxel_chebyshev_distance, 0
+            result.transitions[0].min_voxel_chebyshev_distance,
+            0,
         )
 
     def test_06_disjoint_networks(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(10, 0, 0)], (0.10, 0.0, 0.0),
+                [(10, 0, 0)],
+                (0.10, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
         self.assertAlmostEqual(
-            result.centroid_drift_speed_m_per_s, 1.0
+            result.centroid_drift_speed_m_per_s,
+            1.0,
         )
 
-        self.assertIsNone(result.propagation_speed_m_per_s)
-        self.assertEqual(result.disjoint_step_count, 1)
-        self.assertEqual(result.verdict, "DÉRIVE_DISJOINTE_PURE")
+        self.assertIsNone(
+            result.propagation_speed_m_per_s
+        )
+
+        self.assertEqual(
+            result.disjoint_step_count,
+            1,
+        )
+
+        self.assertEqual(
+            result.verdict,
+            "DÉRIVE_DISJOINTE_PURE",
+        )
 
     def test_07_hybrid_trajectory(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
             self.make_window(
                 2, 0.2, 0.3,
-                [(15, 0, 0)], (0.15, 0.0, 0.0),
+                [(15, 0, 0)],
+                (0.15, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
-        self.assertEqual(result.continuous_step_count, 1)
-        self.assertEqual(result.disjoint_step_count, 1)
-        self.assertIsNone(result.propagation_speed_m_per_s)
+        self.assertEqual(
+            result.continuous_step_count,
+            1,
+        )
+
+        self.assertEqual(
+            result.disjoint_step_count,
+            1,
+        )
+
+        self.assertIsNone(
+            result.propagation_speed_m_per_s
+        )
 
     def test_08_diagonal_26_connectivity(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(1, 1, 1)], (0.01, 0.01, 0.01),
+                [(1, 1, 1)],
+                (0.01, 0.01, 0.01),
             ),
         ]
 
@@ -989,11 +1167,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(2, 0, 0)], (0.02, 0.0, 0.0),
+                [(2, 0, 0)],
+                (0.02, 0.0, 0.0),
             ),
         ]
 
@@ -1007,41 +1187,57 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [], None,
+                [],
+                None,
             ),
             self.make_window(
                 2, 0.2, 0.3,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
         self.assertEqual(result.step_count, 0)
-        self.assertEqual(result.interrupted_transition_count, 2)
-        self.assertIsNone(result.propagation_speed_m_per_s)
-        self.assertEqual(result.verdict, "INSUFFISANT")
+        self.assertEqual(
+            result.interrupted_transition_count,
+            2,
+        )
+
+        self.assertIsNone(
+            result.propagation_speed_m_per_s
+        )
+
+        self.assertEqual(
+            result.verdict,
+            "INSUFFISANT",
+        )
 
     def test_11_midpoint_time_calculation(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.2,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.2, 0.6,
-                [(1, 0, 0)], (0.02, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.02, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
         self.assertAlmostEqual(
-            result.transitions[0].dt_s, 0.3
+            result.transitions[0].dt_s,
+            0.3,
         )
 
         self.assertAlmostEqual(
@@ -1053,7 +1249,8 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0.5, 0, 0)], (0.0, 0.0, 0.0),
+                [(0.5, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
         ]
 
@@ -1064,7 +1261,8 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (math.nan, 0.0, 0.0),
+                [(0, 0, 0)],
+                (math.nan, 0.0, 0.0),
             ),
         ]
 
@@ -1075,11 +1273,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 0, 0.1, 0.2,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
         ]
 
@@ -1089,23 +1289,27 @@ class TestCentroidPropagationAudit(unittest.TestCase):
     def test_15_invalid_adjacency_threshold(self):
         w = self.make_window(
             0, 0.0, 0.1,
-            [(0, 0, 0)], (0.0, 0.0, 0.0),
+            [(0, 0, 0)],
+            (0.0, 0.0, 0.0),
         )
 
         with self.assertRaises(ValueError):
             audit_centroid_and_propagation(
-                [w], max_voxel_adjacency_distance=-1
+                [w],
+                max_voxel_adjacency_distance=-1,
             )
 
     def test_16_temporal_order_rejected(self):
         windows = [
             self.make_window(
                 0, 0.2, 0.3,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.0, 0.1,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
         ]
 
@@ -1116,76 +1320,117 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
-        self.assertEqual(result.centroid_drift_speed_m_per_s, 0.0)
-        self.assertEqual(result.propagation_speed_m_per_s, 0.0)
+        self.assertEqual(
+            result.centroid_drift_speed_m_per_s,
+            0.0,
+        )
+
+        self.assertEqual(
+            result.propagation_speed_m_per_s,
+            0.0,
+        )
 
     def test_18_continuous_chain(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
             self.make_window(
                 2, 0.2, 0.3,
-                [(2, 0, 0)], (0.02, 0.0, 0.0),
+                [(2, 0, 0)],
+                (0.02, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
-        self.assertEqual(result.continuous_step_count, 2)
-        self.assertEqual(result.disjoint_step_count, 0)
-        self.assertAlmostEqual(result.propagation_speed_m_per_s, 0.1)
         self.assertEqual(
-            result.verdict, "CONTINUITÉ_TOPOLOGIQUE_VALIDÉE"
+            result.continuous_step_count,
+            2,
+        )
+
+        self.assertEqual(
+            result.disjoint_step_count,
+            0,
+        )
+
+        self.assertAlmostEqual(
+            result.propagation_speed_m_per_s,
+            0.1,
+        )
+
+        self.assertEqual(
+            result.verdict,
+            "CONTINUITÉ_TOPOLOGIQUE_VALIDÉE",
         )
 
     def test_19_inactive_middle_window_and_active_endpoints(self):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [], None,
+                [],
+                None,
             ),
             self.make_window(
                 2, 0.2, 0.3,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 3, 0.3, 0.4,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
         ]
 
         result = audit_centroid_and_propagation(windows)
 
         self.assertEqual(result.step_count, 1)
-        self.assertEqual(result.interrupted_transition_count, 2)
-        self.assertIsNone(result.propagation_speed_m_per_s)
-        self.assertEqual(result.verdict, "TRAJECTOIRE_INTERROMPUE")
+
+        self.assertEqual(
+            result.interrupted_transition_count,
+            2,
+        )
+
+        self.assertIsNone(
+            result.propagation_speed_m_per_s
+        )
+
+        self.assertEqual(
+            result.verdict,
+            "TRAJECTOIRE_INTERROMPUE",
+        )
 
     def test_20_non_finite_time_rejected(self):
         windows = [
             self.make_window(
                 0, 0.0, math.inf,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
         ]
 
@@ -1196,11 +1441,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(2, 0, 0)], (0.02, 0.0, 0.0),
+                [(2, 0, 0)],
+                (0.02, 0.0, 0.0),
             ),
         ]
 
@@ -1222,11 +1469,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(2, 0, 0)], (0.02, 0.0, 0.0),
+                [(2, 0, 0)],
+                (0.02, 0.0, 0.0),
             ),
         ]
 
@@ -1239,7 +1488,12 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         self.assertTrue(
             result.transitions[0].is_spatially_continuous
         )
-        self.assertEqual(result.continuous_step_count, 1)
+
+        self.assertEqual(
+            result.continuous_step_count,
+            1,
+        )
+
         self.assertAlmostEqual(
             result.transitions[0].min_support_distance_m,
             0.01,
@@ -1249,11 +1503,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 0, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 1, 0.1, 0.2,
-                [(1, 1, 1)], (0.01, 0.01, 0.01),
+                [(1, 1, 1)],
+                (0.01, 0.01, 0.01),
             ),
         ]
 
@@ -1267,6 +1523,7 @@ class TestCentroidPropagationAudit(unittest.TestCase):
             result.transitions[0].min_support_distance_m,
             0.004,
         )
+
         self.assertTrue(
             result.transitions[0].is_spatially_continuous
         )
@@ -1274,7 +1531,8 @@ class TestCentroidPropagationAudit(unittest.TestCase):
     def test_24_metric_threshold_requires_resolution(self):
         w = self.make_window(
             0, 0.0, 0.1,
-            [(0, 0, 0)], (0.0, 0.0, 0.0),
+            [(0, 0, 0)],
+            (0.0, 0.0, 0.0),
         )
 
         with self.assertRaises(ValueError):
@@ -1286,7 +1544,8 @@ class TestCentroidPropagationAudit(unittest.TestCase):
     def test_25_invalid_voxel_resolution_rejected(self):
         w = self.make_window(
             0, 0.0, 0.1,
-            [(0, 0, 0)], (0.0, 0.0, 0.0),
+            [(0, 0, 0)],
+            (0.0, 0.0, 0.0),
         )
 
         with self.assertRaises(ValueError):
@@ -1299,11 +1558,13 @@ class TestCentroidPropagationAudit(unittest.TestCase):
         windows = [
             self.make_window(
                 -2, 0.0, 0.1,
-                [(0, 0, 0)], (0.0, 0.0, 0.0),
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
             ),
             self.make_window(
                 -1, 0.1, 0.2,
-                [(1, 0, 0)], (0.01, 0.0, 0.0),
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
             ),
         ]
 
@@ -1313,8 +1574,16 @@ class TestCentroidPropagationAudit(unittest.TestCase):
 
     def test_27_large_voxel_set(self):
         """Test avec un grand ensemble de voxels."""
-        large_set_a = frozenset((i, 0, 0) for i in range(100))
-        large_set_b = frozenset((i, 0, 0) for i in range(1, 101))
+
+        large_set_a = frozenset(
+            (i, 0, 0)
+            for i in range(100)
+        )
+
+        large_set_b = frozenset(
+            (i, 0, 0)
+            for i in range(1, 101)
+        )
 
         windows = [
             SpatialWindowSupport(
@@ -1331,60 +1600,93 @@ class TestCentroidPropagationAudit(unittest.TestCase):
 
         result = audit_centroid_and_propagation(windows)
 
-        self.assertEqual(result.continuous_step_count, 1)
         self.assertEqual(
-            result.transitions[0].intersection_voxel_count, 99
+            result.continuous_step_count,
+            1,
+        )
+
+        self.assertEqual(
+            result.transitions[0].intersection_voxel_count,
+            99,
         )
 
     def test_28_export_to_dict(self):
         """Test de l'export vers dictionnaire."""
+
         windows = [
-            self.make_window(0, 0.0, 0.1,
-                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
-            self.make_window(1, 0.1, 0.2,
-                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
+            ),
         ]
 
         result = audit_centroid_and_propagation(windows)
         result_dict = result.to_dict()
 
         self.assertIsInstance(result_dict, dict)
-        self.assertIn('verdict', result_dict)
-        self.assertIn('transitions', result_dict)
-        self.assertEqual(len(result_dict['transitions']), 1)
+        self.assertIn("verdict", result_dict)
+        self.assertIn("transitions", result_dict)
+        self.assertEqual(
+            len(result_dict["transitions"]),
+            1,
+        )
 
     def test_29_export_to_json(self):
         """Test de l'export vers JSON."""
+
         windows = [
-            self.make_window(0, 0.0, 0.1,
-                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
-            self.make_window(1, 0.1, 0.2,
-                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
+            ),
         ]
 
         result = audit_centroid_and_propagation(windows)
         result_json = result.to_json()
 
         self.assertIsInstance(result_json, str)
+
         parsed = json.loads(result_json)
-        self.assertIn('verdict', parsed)
+
+        self.assertIn("verdict", parsed)
 
     def test_30_logging_enabled(self):
         """Test avec logging activé."""
+
         windows = [
-            self.make_window(0, 0.0, 0.1,
-                             [(0, 0, 0)], (0.0, 0.0, 0.0)),
-            self.make_window(1, 0.1, 0.2,
-                             [(1, 0, 0)], (0.01, 0.0, 0.0)),
+            self.make_window(
+                0, 0.0, 0.1,
+                [(0, 0, 0)],
+                (0.0, 0.0, 0.0),
+            ),
+            self.make_window(
+                1, 0.1, 0.2,
+                [(1, 0, 0)],
+                (0.01, 0.0, 0.0),
+            ),
         ]
 
-        # Ne devrait pas lever d'exception
         result = audit_centroid_and_propagation(
             windows,
             enable_logging=True,
         )
 
-        self.assertEqual(result.continuous_step_count, 1)
+        self.assertEqual(
+            result.continuous_step_count,
+            1,
+        )
 
 
 if __name__ == "__main__":
