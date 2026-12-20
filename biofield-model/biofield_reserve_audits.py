@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -26,6 +25,11 @@ Pondérations :
 
 La masse signée utilise respectivement activity et
 activity * duration_s.
+
+Une fenêtre dont la masse absolue totale est nulle ne définit
+pas de distribution spatiale normalisable. Deux fenêtres de
+masse nulle ne peuvent donc pas être déclarées spatialement
+identiques par cet audit.
 """
 
 from __future__ import annotations
@@ -220,6 +224,13 @@ def _aggregate_voxel_masses(
 def _normalize(
     masses: dict[Voxel3, float],
 ) -> dict[Voxel3, float]:
+    """
+    Normalise les masses positives.
+
+    Retourne un dictionnaire vide lorsqu'aucune masse positive
+    n'est disponible. Dans ce cas, aucune distribution normalisée
+    n'est définie.
+    """
     if not masses:
         return {}
 
@@ -264,7 +275,7 @@ def _cosine(
     if max_a == 0.0 or max_b == 0.0:
         return None
 
-    keys = set(a) | set(b)
+    keys = sorted(set(a) | set(b))
 
     scaled_a = {
         key: a.get(key, 0.0) / max_a
@@ -316,6 +327,15 @@ def _same_distribution(
     b: dict[Voxel3, float],
     atol: float,
 ) -> bool:
+    """
+    Compare deux distributions normalisées.
+
+    Deux dictionnaires vides ne constituent pas deux distributions
+    identiques : ils indiquent que la normalisation est indéfinie.
+    """
+    if not a or not b:
+        return False
+
     if set(a) != set(b):
         return False
 
@@ -352,6 +372,9 @@ def audit_reactivation_polarity(
 
     Cette définition permet une inversion globale de direction
     même si l'amplitude totale diffère entre les fenêtres.
+
+    Si l'une des deux fenêtres possède une masse absolue totale nulle,
+    son identité spatiale ne peut pas être établie.
     """
     tolerance = _finite(atol, "atol")
 
@@ -430,7 +453,15 @@ def audit_reactivation_polarity(
         "masse signée cible",
     )
 
-    if polarity_inverted:
+    if not ref_distribution or not tgt_distribution:
+        note = (
+            "Au moins une fenêtre possède une masse absolue totale nulle. "
+            "Aucune distribution spatiale normalisée n'est définie pour "
+            "cette fenêtre ; l'identité spatiale et l'inversion globale "
+            "de polarité ne peuvent donc pas être établies."
+        )
+
+    elif polarity_inverted:
         note = (
             "La géométrie d’occupation en amplitude est identique, "
             "mais les distributions signées sont opposées. "
@@ -673,6 +704,63 @@ class TestPolarityReactivationAudit(unittest.TestCase):
                 voxel_size_m=0.01,
                 atol=-1.0,
             )
+
+    def test_12_two_zero_activity_windows_not_identical(self):
+        zero_reference = (
+            self.Point(
+                0.0, "EEG", "s1",
+                (0.001, 0.0, 0.0), 0.0
+            ),
+            self.Point(
+                0.0, "EEG", "s2",
+                (0.011, 0.0, 0.0), 0.0
+            ),
+        )
+
+        zero_target = (
+            self.Point(
+                0.0, "EEG", "s1",
+                (0.001, 0.0, 0.0), 0.0
+            ),
+            self.Point(
+                0.0, "EEG", "s2",
+                (0.011, 0.0, 0.0), 0.0
+            ),
+        )
+
+        audit = audit_reactivation_polarity(
+            zero_reference,
+            zero_target,
+            voxel_size_m=0.01,
+        )
+
+        self.assertEqual(audit.spatial_cosine_abs, 0.0)
+        self.assertIsNone(audit.signed_cosine)
+        self.assertFalse(audit.spatially_identical)
+        self.assertFalse(audit.polarity_inverted)
+        self.assertIn(
+            "Aucune distribution spatiale normalisée",
+            audit.note,
+        )
+
+    def test_13_one_zero_activity_window_not_identical(self):
+        zero_reference = (
+            self.Point(
+                0.0, "EEG", "s1",
+                (0.001, 0.0, 0.0), 0.0
+            ),
+        )
+
+        audit = audit_reactivation_polarity(
+            zero_reference,
+            self.reference,
+            voxel_size_m=0.01,
+        )
+
+        self.assertEqual(audit.spatial_cosine_abs, 0.0)
+        self.assertIsNone(audit.signed_cosine)
+        self.assertFalse(audit.spatially_identical)
+        self.assertFalse(audit.polarity_inverted)
 
 
 if __name__ == "__main__":
