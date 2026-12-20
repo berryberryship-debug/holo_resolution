@@ -277,20 +277,25 @@ def _cosine(
     }
 
     dot = _safe_fsum(
-        scaled_a[key] * scaled_b[key]
-        for key in keys
-    , "produit scalaire")
+        (
+            scaled_a[key] * scaled_b[key]
+            for key in keys
+        ),
+        "produit scalaire",
+    )
 
     norm_a = math.sqrt(
         _safe_fsum(
-            value * value for value in scaled_a.values()
-        , "norme A")
+            (value * value for value in scaled_a.values()),
+            "norme A",
+        )
     )
 
     norm_b = math.sqrt(
         _safe_fsum(
-            value * value for value in scaled_b.values()
-        , "norme B")
+            (value * value for value in scaled_b.values()),
+            "norme B",
+        )
     )
 
     if norm_a == 0.0 or norm_b == 0.0:
