@@ -3,52 +3,72 @@
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL — AUDIT DIFFÉRENTIEL DU KICKBACK MÉMORIEL
-ET DE SON RELAIS D'ACTIVATION
+ET DE SA RÉSERVE LATENTE DE RETOUR
 
 Auteur : Xioranne Lessard — Axiomes Base Labs
 
 Objet
 -----
-Formaliser et auditer la chaîne :
+Formaliser et auditer une chaîne à préparation latente préalable :
 
-    sollicitation active
+    enfouissement
+        -> interaction environnementale
+        -> accumulation / conservation d'une réserve latente
+        -> sollicitation active
         -> relais de transition
         -> activation latente
         -> kickback de retour
         -> reconfiguration du volume effectif
 
-Le relais est représenté par un paramètre scalaire R dans [0, 1].
-Il s'agit d'une représentation mathématique exploratoire de la
-fonction de transition, et non d'une mesure physique de la vacuité.
+Distinction des variables
+-------------------------
+E : réserve latente disponible, dans [0, 1].
+R : état du relais de transition, dans [0, 1].
+S : intensité de la sollicitation active.
+A : activation effective.
+q_K : réponse de kickback.
 
-Modèle
-------
+E et R sont deux variables indépendantes :
+- E représente une disponibilité préparée ou conservée ;
+- R représente la transmission par le relais.
+
+Dynamique exploratoire de la réserve
+------------------------------------
+La réserve est représentée par :
+
+    dE/dt = k_in * u * (1 - E) - k_out * E
+
+où :
+- u est une intensité environnementale normalisée ;
+- k_in est un taux d'accumulation ;
+- k_out est un taux de dissipation.
+
+La solution analytique est utilisée pour éviter une intégration
+numérique dépendante du pas de temps.
+
+Sollicitation
+-------------
 Pour les trajectoires actives a :
 
     x_a = q_a * exp(-d_a / lambda)
     P_app = 1 - prod_a(1 - x_a)
 
-Intensité de sollicitation :
-
     S = g * C_L * P_app
 
-Activation du relais :
-
-    A = R * (1 - exp(-S))
-
-Réponse de kickback :
-
+Activation et kickback
+----------------------
+    A = E * R * (1 - exp(-S))
     q_K = q_L * A
 
-Volume effectif :
-
+Volume effectif
+---------------
     m_k = b_k + q_K * r_k
     w_k = m_k / sum(m_j)
     V_eff = voxel_size**3 / sum(w_k**2)
 
 Dérivées
 --------
-Les dérivées analytiques couvrent :
+Les sensibilités analytiques couvrent :
 - q_latent
 - latent_charge
 - gain
@@ -56,13 +76,17 @@ Les dérivées analytiques couvrent :
 - chaque distance active
 - coupling_scale
 - relay_state
+- latent_reserve
 - V_eff par rapport à q_K
 - V_eff par rapport aux distances
 - V_eff par rapport au relais
+- V_eff par rapport à la réserve latente
 
 Portée
 ------
 Audit mathématique et numérique exploratoire.
+E est une variable d'état normalisée, pas une mesure d'énergie
+physique ou quantique.
 Aucune validation physiologique ou mesure directe de conscience.
 """
 
@@ -74,6 +98,10 @@ from dataclasses import dataclass
 from typing import Sequence
 
 
+# ============================================================
+# VALIDATION
+# ============================================================
+
 def _require_probability(value: float, name: str) -> None:
     if not math.isfinite(value) or not 0.0 <= value <= 1.0:
         raise ValueError(f"{name} doit appartenir à [0, 1].")
@@ -84,6 +112,11 @@ def _require_positive(value: float, name: str) -> None:
         raise ValueError(
             f"{name} doit être strictement positif et fini."
         )
+
+
+def _require_nonnegative(value: float, name: str) -> None:
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} doit être positif ou nul.")
 
 
 def _normalize(
@@ -101,14 +134,74 @@ def _normalize(
     total = sum(values)
 
     if not math.isfinite(total) or total <= 0.0:
-        raise ValueError(f"La somme de {name} doit être positive et finie.")
+        raise ValueError(
+            f"La somme de {name} doit être positive et finie."
+        )
 
     return tuple(v / total for v in values)
 
 
+# ============================================================
+# DYNAMIQUE DE LA RÉSERVE LATENTE
+# ============================================================
+
+def evolve_latent_reserve(
+    initial_reserve: float,
+    environmental_drive: float,
+    burial_duration: float,
+    uptake_rate: float,
+    dissipation_rate: float,
+) -> float:
+    """
+    Fait évoluer la réserve latente sous interaction environnementale.
+
+    Équation :
+        dE/dt = k_in * u * (1 - E) - k_out * E
+
+    Solution :
+        E(t) = E_eq + (E0 - E_eq) * exp(-k_total * t)
+
+    avec :
+        k_in_effectif = uptake_rate * environmental_drive
+        k_total = k_in_effectif + dissipation_rate
+
+    Cette dynamique est une représentation phénoménologique
+    bornée. Elle ne mesure pas une énergie physique.
+    """
+
+    _require_probability(initial_reserve, "initial_reserve")
+    _require_probability(environmental_drive, "environmental_drive")
+
+    _require_nonnegative(burial_duration, "burial_duration")
+    _require_nonnegative(uptake_rate, "uptake_rate")
+    _require_nonnegative(dissipation_rate, "dissipation_rate")
+
+    effective_uptake = uptake_rate * environmental_drive
+    total_rate = effective_uptake + dissipation_rate
+
+    if total_rate == 0.0 or burial_duration == 0.0:
+        return initial_reserve
+
+    equilibrium = effective_uptake / total_rate
+
+    decay = math.exp(-total_rate * burial_duration)
+
+    reserve = (
+        equilibrium
+        + (initial_reserve - equilibrium) * decay
+    )
+
+    # Protection contre les écarts numériques d'arrondi.
+    return min(1.0, max(0.0, reserve))
+
+
+# ============================================================
+# PARAMÈTRES
+# ============================================================
+
 @dataclass(frozen=True)
 class KickbackParameters:
-    """Paramètres de sollicitation, relais et réponse latente."""
+    """Paramètres de sollicitation, réserve, relais et réponse."""
 
     q_latent: float
     latent_charge: float
@@ -116,18 +209,25 @@ class KickbackParameters:
     active_probabilities: tuple[float, ...]
     distances: tuple[float, ...]
     coupling_scale: float
+
+    # Transmission du relais.
     relay_state: float = 1.0
+
+    # Disponibilité latente préparée ou conservée.
+    latent_reserve: float = 1.0
 
     def validate(self) -> None:
         _require_probability(self.q_latent, "q_latent")
         _require_probability(self.latent_charge, "latent_charge")
         _require_probability(self.relay_state, "relay_state")
+        _require_probability(self.latent_reserve, "latent_reserve")
 
-        if not math.isfinite(self.gain) or self.gain < 0.0:
-            raise ValueError("gain doit être positif ou nul.")
+        _require_nonnegative(self.gain, "gain")
 
         if not self.active_probabilities:
-            raise ValueError("Au moins une trajectoire active est requise.")
+            raise ValueError(
+                "Au moins une trajectoire active est requise."
+            )
 
         if len(self.active_probabilities) != len(self.distances):
             raise ValueError(
@@ -138,13 +238,14 @@ class KickbackParameters:
             _require_probability(probability, "active_probability")
 
         for distance in self.distances:
-            if not math.isfinite(distance) or distance < 0.0:
-                raise ValueError(
-                    "Les distances doivent être positives ou nulles."
-                )
+            _require_nonnegative(distance, "distance")
 
         _require_positive(self.coupling_scale, "coupling_scale")
 
+
+# ============================================================
+# RÉSULTATS DIFFÉRENTIELS
+# ============================================================
 
 @dataclass(frozen=True)
 class KickbackDifferential:
@@ -162,7 +263,12 @@ class KickbackDifferential:
     d_qk_d_distances: tuple[float, ...]
     d_qk_d_coupling_scale: float
     d_qk_d_relay_state: float
+    d_qk_d_latent_reserve: float
 
+
+# ============================================================
+# SOLLICITATION ACTIVE
+# ============================================================
 
 def calculate_approach_probability(
     active_probabilities: Sequence[float],
@@ -183,9 +289,7 @@ def calculate_approach_probability(
 
     for q_a, distance in zip(active_probabilities, distances):
         _require_probability(q_a, "active_probability")
-
-        if not math.isfinite(distance) or distance < 0.0:
-            raise ValueError("Distance invalide.")
+        _require_nonnegative(distance, "distance")
 
         contribution = q_a * math.exp(-distance / coupling_scale)
         survival *= 1.0 - contribution
@@ -193,10 +297,24 @@ def calculate_approach_probability(
     return 1.0 - survival
 
 
+# ============================================================
+# ACTIVATION ET KICKBACK
+# ============================================================
+
 def calculate_kickback_differential(
     parameters: KickbackParameters,
 ) -> KickbackDifferential:
-    """Calcule l'activation, le kickback et les dérivées analytiques."""
+    """
+    Calcule l'activation, le kickback et les dérivées analytiques.
+
+    L'activation dépend de trois composantes distinctes :
+
+        A = E * R * (1 - exp(-S))
+
+    E : réserve latente.
+    R : transmission du relais.
+    S : sollicitation active.
+    """
 
     parameters.validate()
 
@@ -204,7 +322,9 @@ def calculate_kickback_differential(
     charge = parameters.latent_charge
     gain = parameters.gain
     scale = parameters.coupling_scale
+
     relay = parameters.relay_state
+    reserve = parameters.latent_reserve
 
     probabilities = parameters.active_probabilities
     distances = parameters.distances
@@ -219,28 +339,66 @@ def calculate_kickback_differential(
     exponential = math.exp(-response)
 
     activation_base = 1.0 - exponential
-    activation = relay * activation_base
+
+    activation = (
+        reserve
+        * relay
+        * activation_base
+    )
+
     q_k = q_latent * activation
 
-    # Sensibilités directes.
+    # --------------------------------------------------------
+    # Sensibilités directes
+    # --------------------------------------------------------
+
     d_qk_d_q_latent = activation
 
     d_qk_d_charge = (
-        q_latent * relay * gain * approach * exponential
+        q_latent
+        * reserve
+        * relay
+        * gain
+        * approach
+        * exponential
     )
 
     d_qk_d_gain = (
-        q_latent * relay * charge * approach * exponential
+        q_latent
+        * reserve
+        * relay
+        * charge
+        * approach
+        * exponential
     )
 
     d_qk_d_approach = (
-        q_latent * relay * gain * charge * exponential
+        q_latent
+        * reserve
+        * relay
+        * gain
+        * charge
+        * exponential
     )
 
-    # Sensibilité au relais de transition.
-    d_qk_d_relay = q_latent * activation_base
+    # Sensibilité au relais.
+    d_qk_d_relay = (
+        q_latent
+        * reserve
+        * activation_base
+    )
 
-    # Dérivées par rapport aux distances actives.
+    # Sensibilité à la réserve latente.
+    d_qk_d_reserve = (
+        q_latent
+        * relay
+        * activation_base
+    )
+
+    # --------------------------------------------------------
+    # Dérivées par rapport aux distances actives
+    # --------------------------------------------------------
+
     distance_derivatives = []
 
     for index, (q_a, distance) in enumerate(
@@ -267,7 +425,10 @@ def calculate_kickback_differential(
             d_qk_d_approach * d_approach_d_distance
         )
 
-    # Dérivée de P_app par rapport à l'échelle de couplage.
+    # --------------------------------------------------------
+    # Dérivée par rapport à l'échelle de couplage
+    # --------------------------------------------------------
+
     d_approach_d_scale = 0.0
 
     for index, (q_a, distance) in enumerate(
@@ -306,8 +467,13 @@ def calculate_kickback_differential(
         d_qk_d_distances=tuple(distance_derivatives),
         d_qk_d_coupling_scale=d_qk_d_scale,
         d_qk_d_relay_state=d_qk_d_relay,
+        d_qk_d_latent_reserve=d_qk_d_reserve,
     )
 
+
+# ============================================================
+# VOLUME EFFECTIF
+# ============================================================
 
 def effective_volume(
     base_masses: Sequence[float],
@@ -353,6 +519,10 @@ def effective_volume(
     return voxel_size ** 3 / concentration
 
 
+# ============================================================
+# DÉRIVÉE DU VOLUME PAR RAPPORT À qK
+# ============================================================
+
 def volume_derivative_qk(
     base_masses: Sequence[float],
     kickback_probability: float,
@@ -385,8 +555,8 @@ def volume_derivative_qk(
 
     total_mass = sum(masses)
 
-    if total_mass <= 0.0:
-        raise ValueError("Masse totale nulle.")
+    if not math.isfinite(total_mass) or total_mass <= 0.0:
+        raise ValueError("Masse totale nulle ou invalide.")
 
     weights = [mass / total_mass for mass in masses]
     concentration = sum(weight ** 2 for weight in weights)
@@ -404,6 +574,10 @@ def volume_derivative_qk(
         * (concentration - overlap)
     )
 
+
+# ============================================================
+# DÉRIVÉES COMPOSÉES DU VOLUME
+# ============================================================
 
 def volume_derivative_distance(
     parameters: KickbackParameters,
@@ -449,8 +623,38 @@ def volume_derivative_relay(
         voxel_size,
     )
 
-    return d_volume_d_qk * differential.d_qk_d_relay_state
+    return (
+        d_volume_d_qk
+        * differential.d_qk_d_relay_state
+    )
 
+
+def volume_derivative_reserve(
+    parameters: KickbackParameters,
+    base_masses: Sequence[float],
+    kickback_distribution: Sequence[float],
+    voxel_size: float,
+) -> float:
+    """Chaîne : dV_eff/dE = dV_eff/dqK * dqK/dE."""
+
+    differential = calculate_kickback_differential(parameters)
+
+    d_volume_d_qk = volume_derivative_qk(
+        base_masses,
+        differential.kickback_probability,
+        kickback_distribution,
+        voxel_size,
+    )
+
+    return (
+        d_volume_d_qk
+        * differential.d_qk_d_latent_reserve
+    )
+
+
+# ============================================================
+# OUTILS DE DIFFÉRENCES FINIES
+# ============================================================
 
 def central_difference(
     function,
@@ -481,12 +685,17 @@ def replace_parameter(
         "distances": parameters.distances,
         "coupling_scale": parameters.coupling_scale,
         "relay_state": parameters.relay_state,
+        "latent_reserve": parameters.latent_reserve,
     }
 
     values.update(changes)
 
     return KickbackParameters(**values)
 
+
+# ============================================================
+# CAS DE RÉFÉRENCE
+# ============================================================
 
 def audit_reference_case() -> dict[str, float]:
     """Cas de référence reproductible."""
@@ -499,6 +708,7 @@ def audit_reference_case() -> dict[str, float]:
         distances=(0.35, 0.80, 1.10),
         coupling_scale=0.75,
         relay_state=0.80,
+        latent_reserve=0.85,
     )
 
     differential = calculate_kickback_differential(parameters)
@@ -518,22 +728,39 @@ def audit_reference_case() -> dict[str, float]:
         "approach_probability": differential.approach_probability,
         "response_strength": differential.response_strength,
         "relay_state": parameters.relay_state,
+        "latent_reserve": parameters.latent_reserve,
         "activation_probability": differential.activation_probability,
         "kickback_probability": differential.kickback_probability,
         "effective_volume": volume,
         "dqk_d_distance_0": differential.d_qk_d_distances[0],
         "dqk_d_coupling_scale": differential.d_qk_d_coupling_scale,
         "dqk_d_relay_state": differential.d_qk_d_relay_state,
+        "dqk_d_latent_reserve": differential.d_qk_d_latent_reserve,
         "dvolume_d_distance_0": volume_derivative_distance(
-            parameters, 0, base_masses,
-            kickback_distribution, voxel_size,
+            parameters,
+            0,
+            base_masses,
+            kickback_distribution,
+            voxel_size,
         ),
         "dvolume_d_relay": volume_derivative_relay(
-            parameters, base_masses,
-            kickback_distribution, voxel_size,
+            parameters,
+            base_masses,
+            kickback_distribution,
+            voxel_size,
+        ),
+        "dvolume_d_reserve": volume_derivative_reserve(
+            parameters,
+            base_masses,
+            kickback_distribution,
+            voxel_size,
         ),
     }
 
+
+# ============================================================
+# TESTS
+# ============================================================
 
 class TestKickbackDifferential(unittest.TestCase):
 
@@ -546,11 +773,16 @@ class TestKickbackDifferential(unittest.TestCase):
             distances=(0.35, 0.80, 1.10),
             coupling_scale=0.75,
             relay_state=0.80,
+            latent_reserve=0.85,
         )
 
         self.base = (0.30, 0.22, 0.18, 0.12, 0.08)
         self.distribution = (0.05, 0.10, 0.20, 0.30, 0.35)
         self.voxel_size = 0.25
+
+    # --------------------------------------------------------
+    # Tests existants : probabilités et activation
+    # --------------------------------------------------------
 
     def test_approach_probability_bounds(self):
         result = calculate_kickback_differential(self.parameters)
@@ -593,6 +825,10 @@ class TestKickbackDifferential(unittest.TestCase):
         self.assertEqual(result.approach_probability, 0.0)
         self.assertEqual(result.activation_probability, 0.0)
         self.assertEqual(result.kickback_probability, 0.0)
+
+    # --------------------------------------------------------
+    # Tests existants : dérivées du kickback
+    # --------------------------------------------------------
 
     def test_derivative_q_latent(self):
         analytic = calculate_kickback_differential(
@@ -697,16 +933,79 @@ class TestKickbackDifferential(unittest.TestCase):
 
         self.assertAlmostEqual(analytic, numeric, places=7)
 
+    # --------------------------------------------------------
+    # Nouveaux tests : réserve latente
+    # --------------------------------------------------------
+
+    def test_zero_reserve_blocks_kickback(self):
+        depleted = replace_parameter(
+            self.parameters,
+            latent_reserve=0.0,
+        )
+
+        result = calculate_kickback_differential(depleted)
+
+        self.assertGreater(result.approach_probability, 0.0)
+        self.assertGreater(result.response_strength, 0.0)
+        self.assertEqual(result.activation_probability, 0.0)
+        self.assertEqual(result.kickback_probability, 0.0)
+
+    def test_full_reserve_allows_activation(self):
+        full = replace_parameter(
+            self.parameters,
+            latent_reserve=1.0,
+        )
+
+        result = calculate_kickback_differential(full)
+
+        self.assertGreater(result.activation_probability, 0.0)
+        self.assertGreater(result.kickback_probability, 0.0)
+
+    def test_derivative_latent_reserve(self):
+        analytic = calculate_kickback_differential(
+            self.parameters
+        ).d_qk_d_latent_reserve
+
+        numeric = central_difference(
+            lambda value: calculate_kickback_differential(
+                replace_parameter(
+                    self.parameters,
+                    latent_reserve=value,
+                )
+            ).kickback_probability,
+            self.parameters.latent_reserve,
+        )
+
+        self.assertAlmostEqual(analytic, numeric, places=7)
+
+    def test_reserve_derivative_nonnegative(self):
+        result = calculate_kickback_differential(self.parameters)
+
+        self.assertGreaterEqual(
+            result.d_qk_d_latent_reserve,
+            0.0,
+        )
+
+    # --------------------------------------------------------
+    # Tests existants : dérivées du volume
+    # --------------------------------------------------------
+
     def test_volume_derivative_qk(self):
         q_k = 0.35
 
         analytic = volume_derivative_qk(
-            self.base, q_k, self.distribution, self.voxel_size
+            self.base,
+            q_k,
+            self.distribution,
+            self.voxel_size,
         )
 
         numeric = central_difference(
             lambda value: effective_volume(
-                self.base, value, self.distribution, self.voxel_size
+                self.base,
+                value,
+                self.distribution,
+                self.voxel_size,
             ),
             q_k,
         )
@@ -736,7 +1035,10 @@ class TestKickbackDifferential(unittest.TestCase):
             ).kickback_probability
 
             return effective_volume(
-                self.base, q_k, self.distribution, self.voxel_size
+                self.base,
+                q_k,
+                self.distribution,
+                self.voxel_size,
             )
 
         numeric = central_difference(
@@ -765,7 +1067,10 @@ class TestKickbackDifferential(unittest.TestCase):
             ).kickback_probability
 
             return effective_volume(
-                self.base, q_k, self.distribution, self.voxel_size
+                self.base,
+                q_k,
+                self.distribution,
+                self.voxel_size,
             )
 
         numeric = central_difference(
@@ -774,6 +1079,42 @@ class TestKickbackDifferential(unittest.TestCase):
         )
 
         self.assertAlmostEqual(analytic, numeric, places=7)
+
+    def test_volume_reserve_chain_rule(self):
+        analytic = volume_derivative_reserve(
+            self.parameters,
+            self.base,
+            self.distribution,
+            self.voxel_size,
+        )
+
+        def evaluate(reserve):
+            updated = replace_parameter(
+                self.parameters,
+                latent_reserve=reserve,
+            )
+
+            q_k = calculate_kickback_differential(
+                updated
+            ).kickback_probability
+
+            return effective_volume(
+                self.base,
+                q_k,
+                self.distribution,
+                self.voxel_size,
+            )
+
+        numeric = central_difference(
+            evaluate,
+            self.parameters.latent_reserve,
+        )
+
+        self.assertAlmostEqual(analytic, numeric, places=7)
+
+    # --------------------------------------------------------
+    # Tests existants : propriétés et validations
+    # --------------------------------------------------------
 
     def test_distance_derivative_nonpositive(self):
         result = calculate_kickback_differential(self.parameters)
@@ -791,12 +1132,17 @@ class TestKickbackDifferential(unittest.TestCase):
 
     def test_invalid_relay_rejected(self):
         with self.assertRaises(ValueError):
-            replace_parameter(self.parameters, relay_state=1.5).validate()
+            replace_parameter(
+                self.parameters,
+                relay_state=1.5,
+            ).validate()
 
     def test_invalid_scale_rejected(self):
         with self.assertRaises(ValueError):
             calculate_approach_probability(
-                (0.5,), (0.2,), 0.0
+                (0.5,),
+                (0.2,),
+                0.0,
             )
 
     def test_invalid_probability_rejected(self):
@@ -806,14 +1152,114 @@ class TestKickbackDifferential(unittest.TestCase):
                 q_latent=1.2,
             ).validate()
 
+    def test_invalid_reserve_rejected(self):
+        with self.assertRaises(ValueError):
+            replace_parameter(
+                self.parameters,
+                latent_reserve=1.2,
+            ).validate()
+
     def test_distribution_normalization(self):
         normalized = _normalize((2.0, 3.0, 5.0), "test")
         self.assertAlmostEqual(sum(normalized), 1.0, places=12)
 
 
+class TestLatentReserveDynamics(unittest.TestCase):
+
+    def test_environmental_accumulation(self):
+        initial = 0.20
+
+        result = evolve_latent_reserve(
+            initial_reserve=initial,
+            environmental_drive=0.80,
+            burial_duration=2.0,
+            uptake_rate=0.50,
+            dissipation_rate=0.05,
+        )
+
+        self.assertGreater(result, initial)
+        self.assertLessEqual(result, 1.0)
+
+    def test_dissipation_without_environmental_drive(self):
+        initial = 0.80
+
+        result = evolve_latent_reserve(
+            initial_reserve=initial,
+            environmental_drive=0.0,
+            burial_duration=2.0,
+            uptake_rate=0.50,
+            dissipation_rate=0.20,
+        )
+
+        self.assertLess(result, initial)
+        self.assertGreaterEqual(result, 0.0)
+
+    def test_zero_rates_preserve_reserve(self):
+        initial = 0.45
+
+        result = evolve_latent_reserve(
+            initial_reserve=initial,
+            environmental_drive=0.80,
+            burial_duration=10.0,
+            uptake_rate=0.0,
+            dissipation_rate=0.0,
+        )
+
+        self.assertAlmostEqual(result, initial, places=12)
+
+    def test_zero_duration_preserves_reserve(self):
+        initial = 0.45
+
+        result = evolve_latent_reserve(
+            initial_reserve=initial,
+            environmental_drive=0.80,
+            burial_duration=0.0,
+            uptake_rate=0.50,
+            dissipation_rate=0.20,
+        )
+
+        self.assertAlmostEqual(result, initial, places=12)
+
+    def test_reserve_remains_bounded(self):
+        result = evolve_latent_reserve(
+            initial_reserve=0.95,
+            environmental_drive=1.0,
+            burial_duration=1000.0,
+            uptake_rate=10.0,
+            dissipation_rate=0.01,
+        )
+
+        self.assertGreaterEqual(result, 0.0)
+        self.assertLessEqual(result, 1.0)
+
+    def test_invalid_initial_reserve_rejected(self):
+        with self.assertRaises(ValueError):
+            evolve_latent_reserve(
+                initial_reserve=1.5,
+                environmental_drive=0.5,
+                burial_duration=1.0,
+                uptake_rate=0.5,
+                dissipation_rate=0.1,
+            )
+
+    def test_invalid_environmental_drive_rejected(self):
+        with self.assertRaises(ValueError):
+            evolve_latent_reserve(
+                initial_reserve=0.5,
+                environmental_drive=-0.1,
+                burial_duration=1.0,
+                uptake_rate=0.5,
+                dissipation_rate=0.1,
+            )
+
+
+# ============================================================
+# EXÉCUTION
+# ============================================================
+
 def main() -> None:
     print("=" * 76)
-    print("BIOFIELD — KICKBACK MÉMORIEL ET RELAIS D'ACTIVATION")
+    print("BIOFIELD — RÉSERVE LATENTE ET KICKBACK MÉMORIEL")
     print("=" * 76)
 
     results = audit_reference_case()
@@ -824,11 +1270,41 @@ def main() -> None:
     for name, value in results.items():
         print(f"{name:32s} : {value:.12e}")
 
+    print("\nEXEMPLE D'ÉVOLUTION DE LA RÉSERVE")
+    print("-" * 76)
+
+    initial_reserve = 0.20
+
+    prepared_reserve = evolve_latent_reserve(
+        initial_reserve=initial_reserve,
+        environmental_drive=0.80,
+        burial_duration=2.0,
+        uptake_rate=0.50,
+        dissipation_rate=0.05,
+    )
+
+    print(f"Réserve initiale                : {initial_reserve:.12e}")
+    print(f"Réserve après enfouissement     : {prepared_reserve:.12e}")
+    print(
+        f"Variation de réserve            : "
+        f"{prepared_reserve - initial_reserve:.12e}"
+    )
+
     print("\nLANCEMENT DES TESTS")
     print("-" * 76)
 
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
-        TestKickbackDifferential
+    suite = unittest.TestSuite()
+
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(
+            TestKickbackDifferential
+        )
+    )
+
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(
+            TestLatentReserveDynamics
+        )
     )
 
     runner = unittest.TextTestRunner(verbosity=2)
