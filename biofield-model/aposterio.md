@@ -1,4 +1,4 @@
-Fondements théoriques et perspective expérimentale de BIOFIELD MODEL
+## Fondements théoriques et perspective expérimentale de BIOFIELD MODEL
 
 1. Filiation théorique : organisation holonomique et ordre impliqué
 
