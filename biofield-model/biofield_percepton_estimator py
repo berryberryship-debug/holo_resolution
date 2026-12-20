@@ -1,28 +1,43 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
 """
 BIOFIELD MODEL — ESTIMATEUR DU VOLUME PERCEPTIF EFFECTIF
 
 Auteur : Xioranne Lessard
+Laboratoire : Axiomes Base Labs
 Statut : prototype mathématique exploratoire
 
-Chaîne :
+CHAÎNE
+------
 covariance empirique
 -> information mutuelle gaussienne
 -> allocation de Shapley
 -> densité informationnelle discrète
 -> volume perceptif effectif V_P
 
+FORMULATION
+-----------
+p_k = phi_k / sum(phi_j)
+
+rho_k = p_k / DeltaV_k
+
+V_P = 1 / sum(p_k**2 / DeltaV_k)
+
 Dépendances : bibliothèque standard Python uniquement.
 
-Limites :
+LIMITES
+-------
 - estimateur gaussien ;
 - Shapley exact, complexité exponentielle ;
-- modèle nul circulaire soumis à une hypothèse de stationnarité ;
+- modèle nul circulaire soumis à une hypothèse de stationnarité
+  et d'échangeabilité des décalages ;
 - les volumes physiques doivent être étalonnés dans une géométrie
   spatiale commune ;
 - les contributions informationnelles ne localisent pas, à elles
-  seules, l'information dans l'espace.
+  seules, l'information dans l'espace ;
+- les tests synthétiques ne constituent pas une validation biologique.
 """
 
 from __future__ import annotations
@@ -31,7 +46,7 @@ import itertools
 import math
 import random
 
-from typing import Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 
 # ============================================================
@@ -63,6 +78,14 @@ class ShapleyComputationError(ValueError):
     """Erreur dans le calcul ou la validation de Shapley."""
 
 
+class EffectiveVolumeError(ValueError):
+    """Erreur de calcul du volume effectif."""
+
+
+class InformationVolumeNotEstimableError(EffectiveVolumeError):
+    """L'information totale est nulle : V_P n'est pas estimable."""
+
+
 # ============================================================
 # 2. VALIDATION DES MATRICES
 # ============================================================
@@ -72,23 +95,36 @@ def validate_finite_matrix(
     name: str = "matrix",
 ) -> None:
 
-    if len(matrix) == 0:
-        raise CovarianceMatrixError(f"{name} est vide.")
+    try:
+        if len(matrix) == 0:
+            raise CovarianceMatrixError(f"{name} est vide.")
 
-    n = len(matrix)
+        n = len(matrix)
 
-    for i, row in enumerate(matrix):
-        if len(row) != n:
-            raise CovarianceMatrixError(
-                f"{name} doit être carrée : ligne {i}, "
-                f"longueur {len(row)}, attendu {n}."
-            )
-
-        for j, value in enumerate(row):
-            if not math.isfinite(float(value)):
+        for i, row in enumerate(matrix):
+            if len(row) != n:
                 raise CovarianceMatrixError(
-                    f"{name}[{i}][{j}] n'est pas fini."
+                    f"{name} doit être carrée : ligne {i}, "
+                    f"longueur {len(row)}, attendu {n}."
                 )
+
+            for j, value in enumerate(row):
+                try:
+                    numeric = float(value)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise CovarianceMatrixError(
+                        f"{name}[{i}][{j}] n'est pas numérique."
+                    ) from exc
+
+                if not math.isfinite(numeric):
+                    raise CovarianceMatrixError(
+                        f"{name}[{i}][{j}] n'est pas fini."
+                    )
+
+    except TypeError as exc:
+        raise CovarianceMatrixError(
+            f"{name} doit être une matrice."
+        ) from exc
 
 
 def is_symmetric(
@@ -96,7 +132,13 @@ def is_symmetric(
     tol: float = EPS_SYMMETRY,
 ) -> bool:
 
+    if not math.isfinite(tol) or tol < 0.0:
+        raise ValueError("La tolérance doit être finie et non négative.")
+
     n = len(matrix)
+
+    if n == 0:
+        return False
 
     scale = max(
         1.0,
@@ -282,8 +324,8 @@ def eigh_jacobi(
     if not math.isfinite(tol) or tol <= 0.0:
         raise ValueError("tol doit être positif et fini.")
 
-    if max_sweeps < 1:
-        raise ValueError("max_sweeps doit être positif.")
+    if not isinstance(max_sweeps, int) or max_sweeps < 1:
+        raise ValueError("max_sweeps doit être un entier positif.")
 
     n = len(matrix)
 
@@ -473,6 +515,11 @@ def pinv_and_pseudodet(
 
             for c in range(n):
                 pseudo_inv[r][c] += inv_lam * vr * V[c][index]
+
+    if not math.isfinite(pseudo_det):
+        raise CovarianceMatrixError(
+            "Pseudo-déterminant non fini."
+        )
 
     return pseudo_inv, pseudo_det, len(support)
 
@@ -871,11 +918,16 @@ def compute_effective_volume(
     delta_V: Sequence[float],
 ) -> Tuple[float, List[float], List[float]]:
     """
-    p_k = phi_k / somme(phi)
-    rho_k = p_k / delta_V_k
-    V_P = 1 / somme(p_k² / delta_V_k)
+    Calcule le volume effectif :
+
+        p_k = phi_k / somme(phi)
+        rho_k = p_k / delta_V_k
+        V_P = 1 / somme(p_k² / delta_V_k)
 
     delta_V doit être fourni dans une géométrie spatiale commune.
+
+    Si l'information totale est nulle, le volume est non estimable :
+    une exception dédiée est levée plutôt que de retourner V_P = 0.
     """
 
     if len(phi) != len(delta_V):
@@ -890,8 +942,13 @@ def compute_effective_volume(
     volumes = []
 
     for k, (p_value, volume) in enumerate(zip(phi, delta_V)):
-        p_value = float(p_value)
-        volume = float(volume)
+        try:
+            p_value = float(p_value)
+            volume = float(volume)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                f"Valeur non numérique à l'indice {k}."
+            ) from exc
 
         if not math.isfinite(p_value):
             raise ValueError(f"phi[{k}] n'est pas fini.")
@@ -912,29 +969,36 @@ def compute_effective_volume(
         contributions.append(p_value)
         volumes.append(volume)
 
-    total_info = math.fsum(contributions)
+    maximum = max(contributions)
 
-    if not math.isfinite(total_info):
-        raise ValueError("Somme des contributions non finie.")
+    if maximum == 0.0:
+        raise InformationVolumeNotEstimableError(
+            "Information totale nulle : V_P n'est pas estimable."
+        )
 
-    # Une information strictement positive, même très faible,
-    # doit pouvoir être normalisée.
-    if total_info <= 0.0:
-        return (
-            0.0,
-            [0.0] * len(phi),
-            [0.0] * len(phi),
+    # Mise à l'échelle préalable afin de limiter les débordements
+    # pendant la normalisation des contributions.
+    scaled = [
+        value / maximum
+        for value in contributions
+    ]
+
+    scaled_total = math.fsum(scaled)
+
+    if not math.isfinite(scaled_total) or scaled_total <= 0.0:
+        raise EffectiveVolumeError(
+            "Somme normalisée des contributions invalide."
         )
 
     probabilities = [
-        value / total_info
-        for value in contributions
+        value / scaled_total
+        for value in scaled
     ]
 
     probability_sum = math.fsum(probabilities)
 
     if abs(probability_sum - 1.0) > 1e-12:
-        raise ValueError(
+        raise EffectiveVolumeError(
             "Échec de normalisation des probabilités."
         )
 
@@ -943,25 +1007,32 @@ def compute_effective_volume(
         for k in range(len(phi))
     ]
 
-    participation = math.fsum(
-        probabilities[k] ** 2 / volumes[k]
-        for k in range(len(phi))
-    )
-
-    if not math.isfinite(participation):
-        raise ValueError(
-            "Somme de participation non finie."
+    if not all(math.isfinite(value) for value in densities):
+        raise EffectiveVolumeError(
+            "Densité informationnelle non finie."
         )
 
-    if participation <= 0.0:
-        raise ValueError(
-            "Somme de participation nulle."
+    try:
+        participation = math.fsum(
+            probabilities[k] ** 2 / volumes[k]
+            for k in range(len(phi))
+        )
+    except OverflowError as exc:
+        raise EffectiveVolumeError(
+            "Débordement dans la somme de participation."
+        ) from exc
+
+    if not math.isfinite(participation) or participation <= 0.0:
+        raise EffectiveVolumeError(
+            "Somme de participation nulle ou non finie."
         )
 
     volume_effective = 1.0 / participation
 
-    if not math.isfinite(volume_effective):
-        raise ValueError("Volume effectif non fini.")
+    if not math.isfinite(volume_effective) or volume_effective <= 0.0:
+        raise EffectiveVolumeError(
+            "Volume effectif nul, négatif ou non fini."
+        )
 
     return volume_effective, probabilities, densities
 
@@ -995,7 +1066,14 @@ def validate_time_series(
             )
 
         for j, value in enumerate(row):
-            if not math.isfinite(float(value)):
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"Donnée non numérique à ({t}, {j})."
+                ) from exc
+
+            if not math.isfinite(numeric):
                 raise ValueError(
                     f"Donnée non finie à ({t}, {j})."
                 )
@@ -1098,11 +1176,14 @@ def estimate_decorrelation_lag(
             "Série trop courte pour estimer la décorrélation."
         )
 
+    if not math.isfinite(threshold) or not 0.0 < threshold <= 1.0:
+        raise ValueError("threshold doit appartenir à ]0, 1].")
+
     if max_lag is None:
         max_lag = max(1, n // 4)
 
-    if max_lag < 1:
-        raise ValueError("max_lag doit être positif.")
+    if not isinstance(max_lag, int) or max_lag < 1:
+        raise ValueError("max_lag doit être un entier positif.")
 
     max_lag = min(max_lag, n - 1)
 
@@ -1151,7 +1232,107 @@ def valid_circular_shifts(
 
 
 # ============================================================
-# 12. TEST MONTE-CARLO PAR SURROGATES CIRCULAIRES
+# 12. OUTILS STATISTIQUES DU MODÈLE NUL
+# ============================================================
+
+def empirical_upper_tail_pvalue(
+    observed: float,
+    null_values: Sequence[float],
+) -> float:
+    """
+    Valeur p empirique unilatérale supérieure.
+
+    Correction +1 au numérateur et au dénominateur pour éviter
+    une valeur p égale à zéro.
+    """
+    if not null_values:
+        raise ValueError("Distribution nulle vide.")
+
+    if not math.isfinite(observed):
+        raise ValueError("Valeur observée non finie.")
+
+    count = sum(
+        value >= observed
+        for value in null_values
+    )
+
+    return (1.0 + count) / (len(null_values) + 1.0)
+
+
+def empirical_two_sided_pvalue(
+    observed: float,
+    null_values: Sequence[float],
+) -> float:
+    """
+    Valeur p empirique bilatérale par écart absolu à la médiane nulle.
+
+    La médiane est utilisée comme centre de la distribution nulle.
+    Cette définition est explicite et ne suppose pas une distribution
+    gaussienne.
+    """
+    if not null_values:
+        raise ValueError("Distribution nulle vide.")
+
+    ordered = sorted(float(value) for value in null_values)
+
+    if not math.isfinite(observed):
+        raise ValueError("Valeur observée non finie.")
+
+    n = len(ordered)
+    middle = n // 2
+
+    if n % 2:
+        center = ordered[middle]
+    else:
+        center = 0.5 * (ordered[middle - 1] + ordered[middle])
+
+    observed_distance = abs(observed - center)
+
+    count = sum(
+        abs(value - center) >= observed_distance
+        for value in ordered
+    )
+
+    return (1.0 + count) / (n + 1.0)
+
+
+def _distribution_summary(
+    values: Sequence[float],
+) -> Dict[str, float]:
+    """Résumé numérique d'une distribution nulle."""
+    if not values:
+        raise ValueError("Distribution vide.")
+
+    ordered = sorted(float(value) for value in values)
+    n = len(ordered)
+
+    mean = math.fsum(ordered) / n
+
+    variance = math.fsum(
+        (value - mean) ** 2
+        for value in ordered
+    ) / n
+
+    middle = n // 2
+
+    if n % 2:
+        median = ordered[middle]
+    else:
+        median = 0.5 * (
+            ordered[middle - 1] + ordered[middle]
+        )
+
+    return {
+        "mean": mean,
+        "median": median,
+        "std": math.sqrt(variance),
+        "min": ordered[0],
+        "max": ordered[-1],
+    }
+
+
+# ============================================================
+# 13. TEST MONTE-CARLO PAR SURROGATES CIRCULAIRES
 # ============================================================
 
 def monte_carlo_surrogate_test(
@@ -1164,13 +1345,25 @@ def monte_carlo_surrogate_test(
     seed: int = 42,
     alpha: float = 0.01,
     rel_tol: float = EPS_EIGEN,
-) -> Dict[str, float]:
+) -> Dict[str, Any]:
     """
     Test empirique par décalages circulaires de la cible.
 
     H0 :
     l'association temporelle entre capteurs et cible peut être
     détruite par décalage circulaire.
+
+    Chaque surrogate recalcule :
+    - la covariance empirique ;
+    - les contributions de Shapley ;
+    - l'information totale ;
+    - le volume effectif V_P.
+
+    Deux distributions nulles distinctes sont construites :
+    - distribution nulle de l'information ;
+    - distribution nulle du volume effectif.
+
+    Les valeurs p sont également séparées.
 
     La validité inférentielle dépend de la stationnarité et de
     l'adéquation du mécanisme de décalage à H0.
@@ -1181,8 +1374,8 @@ def monte_carlo_surrogate_test(
     if T < 3:
         raise ValueError("Série cible trop courte.")
 
-    if n_surrogates < 1:
-        raise ValueError("n_surrogates doit être positif.")
+    if not isinstance(n_surrogates, int) or n_surrogates < 1:
+        raise ValueError("n_surrogates doit être un entier positif.")
 
     if not 0.0 < alpha < 1.0:
         raise ValueError(
@@ -1197,31 +1390,48 @@ def monte_carlo_surrogate_test(
             "le même nombre d'observations."
         )
 
-    target = [float(value) for value in target_data]
+    target = []
 
-    for t, value in enumerate(target):
-        if not math.isfinite(value):
+    for t, value in enumerate(target_data):
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                f"Cible non numérique à l'instant {t}."
+            ) from exc
+
+        if not math.isfinite(numeric):
             raise ValueError(
                 f"Cible non finie à l'instant {t}."
             )
+
+        target.append(numeric)
 
     if len(delta_V) != len(sensor_blocks):
         raise ValueError(
             "Il faut un volume élémentaire par bloc de capteurs."
         )
 
-    # Validation effective des blocs et de la cible.
+    for j, volume in enumerate(delta_V):
+        try:
+            numeric = float(volume)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                f"delta_V[{j}] doit être numérique."
+            ) from exc
+
+        if not math.isfinite(numeric) or numeric <= 0.0:
+            raise ValueError(
+                f"delta_V[{j}] doit être positif et fini."
+            )
+
+    # Les capteurs occupent les indices 0 à sensor_dim - 1.
+    # La cible occupe l'indice sensor_dim.
     validate_sensor_blocks(
         sensor_blocks,
         [sensor_dim],
         sensor_dim + 1,
     )
-
-    for j, volume in enumerate(delta_V):
-        if not math.isfinite(float(volume)) or float(volume) <= 0.0:
-            raise ValueError(
-                f"delta_V[{j}] doit être positif et fini."
-            )
 
     decorrelation_lags = [
         estimate_decorrelation_lag(
@@ -1239,6 +1449,9 @@ def monte_carlo_surrogate_test(
     if min_shift is None:
         min_shift = max(1, 2 * estimated_lag)
 
+    if not isinstance(min_shift, int) or min_shift < 1:
+        raise ValueError("min_shift doit être un entier positif.")
+
     if min_shift < estimated_lag:
         raise ValueError(
             f"Décalage minimal insuffisant : "
@@ -1254,6 +1467,10 @@ def monte_carlo_surrogate_test(
             f"{len(shifts_available)} disponibles, "
             f"{n_surrogates} demandés."
         )
+
+    # --------------------------------------------------------
+    # OBSERVATION
+    # --------------------------------------------------------
 
     data_observed = [
         list(map(float, sensors_data[t])) + [target[t]]
@@ -1272,12 +1489,17 @@ def monte_carlo_surrogate_test(
     )
 
     phi_observed = allocator_observed.compute_shapley_values()
+
     information_observed = math.fsum(phi_observed)
 
     volume_observed, _, _ = compute_effective_volume(
         phi_observed,
         delta_V,
     )
+
+    # --------------------------------------------------------
+    # SURROGATES
+    # --------------------------------------------------------
 
     rng = random.Random(seed)
 
@@ -1287,8 +1509,10 @@ def monte_carlo_surrogate_test(
     )
 
     null_information = []
+    null_volume = []
 
     for shift in selected_shifts:
+
         shifted_target = circular_shift_series(target, shift)
 
         data_null = [
@@ -1305,43 +1529,104 @@ def monte_carlo_surrogate_test(
             rel_tol=rel_tol,
         )
 
-        null_value = allocator_null.mutual_info(
-            tuple(range(len(sensor_blocks)))
+        # Même chaîne de calcul que pour l'observation :
+        # Shapley -> information totale -> volume effectif.
+        phi_null = allocator_null.compute_shapley_values()
+
+        information_null = math.fsum(phi_null)
+
+        volume_null, _, _ = compute_effective_volume(
+            phi_null,
+            delta_V,
         )
 
-        null_information.append(null_value)
+        null_information.append(information_null)
+        null_volume.append(volume_null)
 
-    count_greater = sum(
-        value >= information_observed
-        for value in null_information
+    # --------------------------------------------------------
+    # STATISTIQUES DE L'INFORMATION
+    # --------------------------------------------------------
+
+    information_summary = _distribution_summary(
+        null_information
     )
 
-    p_value = (
-        1.0 + count_greater
-    ) / (
-        n_surrogates + 1.0
+    p_information_upper = empirical_upper_tail_pvalue(
+        information_observed,
+        null_information,
     )
 
-    mean_null = (
-        math.fsum(null_information) / len(null_information)
+    p_information_two_sided = empirical_two_sided_pvalue(
+        information_observed,
+        null_information,
+    )
+
+    # --------------------------------------------------------
+    # STATISTIQUES DU VOLUME EFFECTIF
+    # --------------------------------------------------------
+
+    volume_summary = _distribution_summary(
+        null_volume
+    )
+
+    p_volume_upper = empirical_upper_tail_pvalue(
+        volume_observed,
+        null_volume,
+    )
+
+    p_volume_two_sided = empirical_two_sided_pvalue(
+        volume_observed,
+        null_volume,
     )
 
     return {
+        # Observations
         "I_observed": information_observed,
         "V_P_observed": volume_observed,
-        "I_null_mean": mean_null,
-        "I_null_max": max(null_information),
-        "p_value": p_value,
+
+        # Information nulle
+        "I_null_mean": information_summary["mean"],
+        "I_null_median": information_summary["median"],
+        "I_null_std": information_summary["std"],
+        "I_null_min": information_summary["min"],
+        "I_null_max": information_summary["max"],
+
+        # Volume nul
+        "V_P_null_mean": volume_summary["mean"],
+        "V_P_null_median": volume_summary["median"],
+        "V_P_null_std": volume_summary["std"],
+        "V_P_null_min": volume_summary["min"],
+        "V_P_null_max": volume_summary["max"],
+
+        # Valeurs p de l'information
+        "p_information_upper": p_information_upper,
+        "p_information_two_sided": p_information_two_sided,
+
+        # Valeurs p du volume
+        "p_volume_upper": p_volume_upper,
+        "p_volume_two_sided": p_volume_two_sided,
+
+        # Compatibilité avec l'ancien nom
+        "p_value": p_information_upper,
+
+        # Décisions statistiques distinctes
+        "h0_information_rejected": (
+            p_information_upper < alpha
+        ),
+        "h0_volume_rejected": (
+            p_volume_two_sided < alpha
+        ),
+
         "alpha": alpha,
-        "h0_rejected": float(p_value < alpha),
-        "n_surrogates": float(n_surrogates),
-        "min_shift": float(min_shift),
-        "estimated_decorrelation_lag": float(estimated_lag),
+        "n_surrogates": n_surrogates,
+        "min_shift": min_shift,
+        "estimated_decorrelation_lag": estimated_lag,
+        "selected_shifts": tuple(selected_shifts),
     }
 
 
 # ============================================================
-# 13. AUDIT INTÉGRÉ
+# 14. AUDIT INTÉGRÉ — 7 CONTRÔLES
 # ============================================================
 
 def run_audit() -> None:
@@ -1351,7 +1636,9 @@ def run_audit() -> None:
     print("AUDIT — BIOFIELD PERCEPTON ESTIMATOR")
     print("=" * 72)
 
+    # --------------------------------------------------------
     # TEST 1 : JACOBI
+    # --------------------------------------------------------
 
     print("\n[TEST 1] Diagonalisation et reconstruction spectrale")
 
@@ -1402,7 +1689,9 @@ def run_audit() -> None:
     )
     print("  OK — Reconstruction spectrale.")
 
+    # --------------------------------------------------------
     # TEST 2 : COVARIANCE INVALIDE
+    # --------------------------------------------------------
 
     print("\n[TEST 2] Rejet d'une covariance non PSD")
 
@@ -1419,9 +1708,12 @@ def run_audit() -> None:
         rejected = True
 
     assert rejected
+
     print("  OK — Matrice non PSD rejetée.")
 
+    # --------------------------------------------------------
     # TEST 3 : INFORMATION DÉTERMINISTE
+    # --------------------------------------------------------
 
     print("\n[TEST 3] Détection de dépendance déterministe")
 
@@ -1445,9 +1737,12 @@ def run_audit() -> None:
         deterministic_detected = True
 
     assert deterministic_detected
+
     print("  OK — Divergence d'information détectée.")
 
+    # --------------------------------------------------------
     # TEST 4 : REDONDANCE ET SHAPLEY
+    # --------------------------------------------------------
 
     print("\n[TEST 4] Redondance et efficacité de Shapley")
 
@@ -1474,7 +1769,9 @@ def run_audit() -> None:
     print(f"  Shapley : {[round(x, 8) for x in phi]}")
     print("  OK — Symétrie et efficacité de Shapley.")
 
+    # --------------------------------------------------------
     # TEST 5 : VOLUME EFFECTIF
+    # --------------------------------------------------------
 
     print("\n[TEST 5] Calcul du volume effectif")
 
@@ -1491,7 +1788,9 @@ def run_audit() -> None:
     print(f"  V_P : {volume:.8f} unités de volume")
     print("  OK — Volume uniforme.")
 
+    # --------------------------------------------------------
     # TEST 6 : CONTRIBUTIONS NÉGATIVES
+    # --------------------------------------------------------
 
     print("\n[TEST 6] Rejet des contributions négatives")
 
@@ -1506,9 +1805,26 @@ def run_audit() -> None:
         negative_rejected = True
 
     assert negative_rejected
-    print("  OK — Contribution négative rejetée.")
 
+    # Vérification complémentaire : information nulle.
+    zero_information_rejected = False
+
+    try:
+        compute_effective_volume(
+            [0.0, 0.0],
+            [1.0, 1.0],
+        )
+    except InformationVolumeNotEstimableError:
+        zero_information_rejected = True
+
+    assert zero_information_rejected
+
+    print("  OK — Contribution négative rejetée.")
+    print("  OK — Information nulle déclarée non estimable.")
+
+    # --------------------------------------------------------
     # TEST 7 : SURROGATES CIRCULAIRES
+    # --------------------------------------------------------
 
     print("\n[TEST 7] Modèle nul par décalage circulaire")
 
@@ -1548,33 +1864,84 @@ def run_audit() -> None:
     )
 
     print(
-        f"  Volume effectif : "
-        f"{results['V_P_observed']:.6f} unités"
-    )
-
-    print(
         f"  Information nulle moyenne : "
         f"{results['I_null_mean']:.6f} bits"
     )
 
-    print(f"  p empirique : {results['p_value']:.6f}")
+    print(
+        f"  p information (supérieure) : "
+        f"{results['p_information_upper']:.6f}"
+    )
+
+    print(
+        f"  p information (bilatérale) : "
+        f"{results['p_information_two_sided']:.6f}"
+    )
+
+    print(
+        f"  Volume effectif observé : "
+        f"{results['V_P_observed']:.6f} unités"
+    )
+
+    print(
+        f"  Volume nul moyen : "
+        f"{results['V_P_null_mean']:.6f} unités"
+    )
+
+    print(
+        f"  Volume nul médian : "
+        f"{results['V_P_null_median']:.6f} unités"
+    )
+
+    print(
+        f"  p volume (supérieure) : "
+        f"{results['p_volume_upper']:.6f}"
+    )
+
+    print(
+        f"  p volume (bilatérale) : "
+        f"{results['p_volume_two_sided']:.6f}"
+    )
 
     print(
         f"  Lag diagnostique : "
-        f"{results['estimated_decorrelation_lag']:.0f}"
+        f"{results['estimated_decorrelation_lag']}"
     )
 
-    print(f"  Décalage minimal : {results['min_shift']:.0f}")
-    print(f"  Rejet de H0 : {bool(results['h0_rejected'])}")
+    print(f"  Décalage minimal : {results['min_shift']}")
 
-    assert 0.0 <= results["p_value"] <= 1.0
+    print(
+        f"  Rejet H0 information : "
+        f"{results['h0_information_rejected']}"
+    )
 
-    print("  OK — Protocole Monte-Carlo exécuté.")
+    print(
+        f"  Rejet H0 volume : "
+        f"{results['h0_volume_rejected']}"
+    )
 
+    assert 0.0 <= results["p_information_upper"] <= 1.0
+    assert 0.0 <= results["p_information_two_sided"] <= 1.0
+    assert 0.0 <= results["p_volume_upper"] <= 1.0
+    assert 0.0 <= results["p_volume_two_sided"] <= 1.0
+
+    assert len(results["selected_shifts"]) == 200
+
+    print(
+        "  OK — Deux distributions nulles distinctes "
+        "et deux évaluations statistiques."
+    )
+
+    # --------------------------------------------------------
     # BILAN
+    # --------------------------------------------------------
 
     print("\n" + "=" * 72)
     print("BILAN : LES 7 CONTRÔLES INTÉGRÉS SONT PASSÉS.")
+    print(
+        "Le contrôle 7 évalue maintenant séparément "
+        "l'information et le volume effectif."
+    )
     print(
         "Les tests valident les propriétés numériques "
         "des cas construits."
