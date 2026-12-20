@@ -1,0 +1,284 @@
+BIOFIELD MODEL — RAPPORT DE VALIDATION LOGICIELLE ET MÉTHODOLOGIQUE
+
+Audit de falsifiabilité empirique du volume opérationnel
+
+Auteur : Xioranne Lessard
+Laboratoire : Axiomes Base Labs
+Module audité : "biofield_falsifiability_audit.py"
+Projet : BIOFIELD MODEL
+Statut : validation logicielle réussie — validation empirique non réalisée
+Date : 20 décembre 2026
+
+---
+
+1. Objet du rapport
+
+Ce rapport documente la validation logicielle du module "biofield_falsifiability_audit.py".
+
+Le module formalise trois axes indépendants de mise à l'épreuve du volume opérationnel :
+
+1. Q1 — Pertinence biologique : déterminer si le volume opérationnel apporte une information associée à une condition fonctionnelle au-delà d'un modèle nul construit par substitution.
+2. Q2 — Mesurabilité physique : examiner la détectabilité d'une frontière magnétique et quantifier l'incertitude de sa localisation.
+3. Q3 — Corrélats phénoménologiques : examiner l'association entre le volume opérationnel et des rapports subjectifs recueillis dans un protocole contrôlé.
+
+L'objectif méthodologique est de rendre ces propositions examinables, comparables à des modèles de référence et, sous certaines conditions expérimentales, susceptibles d'être réfutées.
+
+Le présent rapport distingue les propriétés effectivement vérifiées par le logiciel des résultats qui nécessitent encore des observations expérimentales.
+
+2. Identification et intégrité du fichier
+
+Élément| Valeur
+Fichier| "biofield_falsifiability_audit.py"
+Dépôt| "berryberryship-debug/holo_resolution"
+Répertoire| "biofield-model/"
+Dépendance| NumPy
+Compilation Python| Réussie
+Tests intégrés| 6/6 réussis
+Empreinte SHA-256| "8dd372f6f5e0d65064e4ad993cb6c7cbfe69e6cc318bba305fb6bec503014a18"
+
+L'empreinte SHA-256 a été calculée localement dans Termux après le téléchargement du fichier depuis le dépôt.
+
+Elle constitue l'identifiant d'intégrité du fichier effectivement testé.
+
+3. Fondement mathématique : volume opérationnel
+
+La grandeur centrale est définie par :
+
+[
+V_{\mathrm{op}}
+
+\frac{1}{
+\displaystyle\sum_k\frac{p_k^2}{\Delta V_k}
+}
+]
+
+avec :
+
+[
+p_k=\frac{\phi_k}{\sum_j\phi_j}
+]
+
+où :
+
+- (\phi_k) représente le poids informationnel associé à la cellule (k) ;
+- (p_k) représente le poids normalisé ;
+- (\Delta V_k) représente le volume de la cellule ;
+- (V_{\mathrm{op}}) représente le volume opérationnel calculé.
+
+Le résultat conserve l'unité des volumes cellulaires fournis en entrée.
+
+Le module ne fixe pas arbitrairement une unité physique universelle : celle-ci dépend de la définition expérimentale des cellules et de leur discrétisation.
+
+Une propriété vérifiée est l'invariance sous multiplication globale des poids :
+
+[
+V_{\mathrm{op}}(c\phi)=V_{\mathrm{op}}(\phi),
+\qquad c>0
+]
+
+Cette propriété est une invariance mathématique de normalisation. Elle ne démontre pas, à elle seule, une invariance sous subdivision spatiale, transformation géométrique ou changement de résolution expérimentale.
+
+4. Résultats de validation logicielle
+
+Les six tests intégrés ont été exécutés avec succès.
+
+Test| Propriété vérifiée| Résultat
+01| Invariance du volume sous changement global d'échelle des poids| OK
+02| Comparaison Q1 avec des substituts et calcul d'une valeur p empirique| OK
+03| Absence d'ICC inventé lorsque les réplicats sont absents| OK
+04| Rejet d'un signal ne satisfaisant pas le critère signal/bruit| OK
+05| Estimation d'une frontière détectable sur plusieurs répétitions synthétiques| OK
+06| Détection d'une association synthétique Q3 et comparaison des modèles| OK
+
+Résultat : 6 tests réussis sur 6.
+
+Ces tests établissent que les fonctions principales répondent aux scénarios synthétiques prévus et que plusieurs situations insuffisantes sont traitées explicitement.
+
+Ils ne constituent pas une validation de mesures biologiques, magnétiques ou phénoménologiques réelles.
+
+5. Analyse des trois protocoles
+
+5.1 Q1 — Pertinence biologique
+
+Le protocole compare l'information mutuelle observée entre les volumes opérationnels et les étiquettes de tâche à une distribution obtenue par substituts nuls.
+
+La valeur p empirique est calculée selon :
+
+[
+p_{\mathrm{emp}}
+
+\frac{
+1+#(MI_{\mathrm{nul}}\geq MI_{\mathrm{observé}})
+}{
+B+1
+}
+]
+
+où (B) représente le nombre de substituts.
+
+Le module examine également :
+
+- l'information mutuelle observée ;
+- la moyenne et la dispersion de l'information mutuelle des substituts ;
+- l'invariance sous multiplication globale des poids ;
+- l'ICC d'accord absolu lorsque des mesures répétées sont disponibles.
+
+Portée du résultat :
+
+Une valeur p inférieure au seuil choisi produit un verdict compatible avec une association fonctionnelle. Elle ne démontre ni spécificité biologique ni causalité.
+
+Une valeur p non significative produit un résultat non concluant. Elle ne constitue pas une réfutation automatique.
+
+Limite à retenir :
+
+L'ICC est calculé lorsqu'une matrice de réplicats est fournie, mais il n'entre pas dans la règle de verdict Q1. La reproductibilité doit donc faire l'objet d'une analyse distincte dans le protocole expérimental.
+
+5.2 Q2 — Mesurabilité de la frontière magnétique
+
+Le protocole examine un signal magnétique mesuré à plusieurs distances radiales.
+
+Un rayon est considéré comme détectable lorsque les deux conditions suivantes sont satisfaites :
+
+[
+\overline{|S(r)|}\geq T
+]
+
+et
+
+[
+\overline{|S(r)|}\geq
+\mathrm{SNR}{\min},N{\mathrm{RMS}}(r)
+]
+
+où :
+
+- (T) représente le seuil absolu spécifié ;
+- (N_{\mathrm{RMS}}) représente le bruit quadratique moyen ;
+- (\mathrm{SNR}_{\min}) représente le rapport signal/bruit minimal demandé.
+
+La frontière opérationnelle correspond au plus grand rayon satisfaisant simultanément ces critères.
+
+Le module calcule également la dispersion des frontières estimées entre répétitions et peut intégrer une incertitude instrumentale radiale.
+
+Portée du résultat :
+
+Le protocole permet de formaliser une limite de détectabilité selon des seuils explicitement fournis.
+
+Une absence de rayon détectable signifie que les critères instrumentaux spécifiés ne sont pas satisfaits. Elle ne démontre pas l'absence d'un champ physique.
+
+Limite à retenir :
+
+Le verdict compatible exige plusieurs répétitions présentant des frontières détectables. Il ne comporte toutefois pas de seuil minimal de reproductibilité ou de dispersion acceptable.
+
+La présence d'une dispersion calculable ne suffit donc pas à établir une reproductibilité expérimentale satisfaisante.
+
+Les acquisitions devront être calibrées, indépendantes et documentées.
+
+5.3 Q3 — Corrélats phénoménologiques
+
+Le protocole compare deux modèles :
+
+Modèle de référence :
+
+[
+Y=\beta_0+\boldsymbol{\beta X}+\epsilon
+]
+
+Modèle étendu :
+
+[
+Y=\beta_0+\boldsymbol{\beta X}
++\gamma V_{\mathrm{op}}+\epsilon
+]
+
+où :
+
+- (Y) représente le rapport subjectif ;
+- (X) représente les covariables de référence ;
+- (V_{\mathrm{op}}) représente le volume opérationnel ;
+- (\epsilon) représente le terme résiduel.
+
+Le module calcule :
+
+- la corrélation de Pearson brute ;
+- une valeur p par permutation ;
+- l'AIC du modèle de référence ;
+- l'AIC du modèle étendu ;
+- la différence entre les deux AIC.
+
+La différence est définie par :
+
+[
+\Delta AIC=AIC_{\mathrm{étendu}}-AIC_{\mathrm{référence}}
+]
+
+Une différence négative indique un AIC inférieur pour le modèle étendu.
+
+Portée du résultat :
+
+Une association brute significative accompagnée d'un AIC inférieur est considérée comme compatible avec un apport associatif du volume opérationnel.
+
+Cela ne démontre ni causalité, ni spécificité du phénomène, ni identité entre la grandeur physique et l'expérience consciente.
+
+Limite à retenir :
+
+Le test de permutation porte sur la corrélation brute. Il ne constitue pas un test ajusté des covariables.
+
+La comparaison AIC est, quant à elle, conditionnelle aux modèles linéaires gaussiens spécifiés. Ces deux analyses doivent être interprétées conjointement avec prudence.
+
+6. Limites méthodologiques transversales
+
+Le module constitue un cadre de mise à l'épreuve, mais plusieurs éléments restent nécessaires avant une validation empirique.
+
+1. Les données biologiques doivent être acquises selon un protocole documenté.
+2. Les modèles nuls et les substituts doivent être justifiés scientifiquement.
+3. Les seuils d'effet et critères de décision doivent être préenregistrés.
+4. Les instruments doivent être calibrés et leurs incertitudes quantifiées.
+5. Les répétitions doivent permettre d'évaluer la stabilité des mesures.
+6. Les analyses doivent être reproduites sur des données indépendantes.
+7. Les rapports phénoménologiques doivent être recueillis dans des conditions contrôlées.
+
+Une autre limite concerne les verdicts du code : les fonctions Q1, Q2 et Q3 produisent principalement des verdicts compatibles ou non concluants. Elles ne définissent pas encore de règle opérationnelle complète permettant de conclure à une incompatibilité empirique avec l'hypothèse.
+
+Les entrées invalides déclenchent des exceptions de validation plutôt qu'un verdict empirique de réfutation.
+
+Il faudra donc formaliser les critères de réfutation avant de considérer l'audit comme un dispositif complet de décision scientifique.
+
+7. Programme expérimental proposé
+
+Les étapes suivantes sont proposées sans modification des modules déjà validés.
+
+Étape| Travail requis| Résultat attendu
+Q1| Comparaison sur données biologiques et substituts justifiés| Évaluation de l'apport informationnel
+Q1| Répétitions indépendantes| Estimation de la reproductibilité
+Q2| Acquisitions magnétiques calibrées| Courbes signal/bruit et frontière détectable
+Q2| Répétitions instrumentales indépendantes| Incertitude et stabilité de localisation
+Q3| Rapports subjectifs contrôlés et covariables préétablies| Évaluation de l'apport associatif
+Q3| Réplication indépendante| Vérification de la stabilité des associations
+
+Les seuils et critères devront être déterminés avant l'analyse des résultats empiriques, et non ajustés après observation pour favoriser une conclusion.
+
+8. Conclusion
+
+Le module "biofield_falsifiability_audit.py" franchit une étape méthodologique importante dans le développement de BIOFIELD MODEL.
+
+Il transforme trois questions ouvertes en protocoles numériques distincts :
+
+- pertinence biologique du volume opérationnel ;
+- détectabilité et localisation d'une frontière magnétique ;
+- association avec des rapports phénoménologiques contrôlés.
+
+La compilation est réussie, les six tests intégrés sont réussis et l'empreinte SHA-256 du fichier testé est consignée.
+
+Le résultat obtenu est une validation logicielle du protocole, et non une validation expérimentale du modèle.
+
+La distinction est essentielle : un modèle devient scientifiquement plus robuste lorsque ses conditions de réussite, ses limites et ses possibilités de réfutation sont explicitement formulées.
+
+BIOFIELD MODEL dispose désormais d'un module autonome destiné à structurer cette mise à l'épreuve.
+
+---
+
+Xioranne Lessard
+Axiomes Base Labs
+BIOFIELD MODEL
+Audit de falsifiabilité empirique — version logicielle validée
