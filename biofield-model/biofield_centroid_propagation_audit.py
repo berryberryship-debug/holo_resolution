@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -443,9 +442,14 @@ def _min_set_voxel_distance(
     """
     Distance minimale exacte entre deux supports en unités voxel.
 
-    Aucun arrêt anticipé à la distance 1 : une telle optimisation
-    fausserait la distance minimale rapportée lorsque le seuil
-    de continuité est supérieur à 1.
+    Si les supports sont disjoints et qu'une paire de voxels
+    présente une distance de Tchebychev égale à 1, le minimum
+    global exact est nécessairement 1 : deux voxels distincts
+    à coordonnées entières ne peuvent pas avoir une distance
+    positive inférieure à 1.
+
+    L'arrêt anticipé à 1 est donc exact et ne fausse pas le
+    résultat, quel que soit le seuil de continuité utilisé.
     """
 
     if not set_a or not set_b:
