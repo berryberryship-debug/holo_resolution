@@ -1,5 +1,6 @@
 ## Fondements théoriques et perspective expérimentale de BIOFIELD MODEL
 
+
 1. Filiation théorique : organisation holonomique et ordre impliqué
 
 BIOFIELD MODEL s'inscrit dans une filiation conceptuelle avec les travaux de Karl H. Pribram sur le modèle holonomique du cerveau et de David Bohm sur l'ordre impliqué et l'holomouvement.
