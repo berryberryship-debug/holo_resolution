@@ -79,6 +79,7 @@ La représentation holographique fournit un principe d'organisation du rapport e
 L'enjeu est de construire un pont expérimental entre ces niveaux, sans confondre la structure mathématique proposée, les phénomènes biologiques observables et l'expérience subjective.
 
 La conscience est ainsi abordée non comme une simple accumulation d'informations, mais comme une dynamique de relations, de transformations et de réintégrations, dont la cohérence pourrait être étudiée à différentes échelles.
+Et finalement trouver cette unité de mesure :  ## le percepton ℘ ou volume opérationnel Vₚ.
 
 Références théoriques
 
