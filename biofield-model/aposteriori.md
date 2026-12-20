@@ -83,7 +83,7 @@ La conscience est ainsi abordée non comme une simple accumulation d'information
 Et finalement trouver cette unité (volumnique) de mesure : 
 
 ## le percepton ℘ ou volume opérationnel Vₚ.
-
+##
 
 ##
 Références théoriques
