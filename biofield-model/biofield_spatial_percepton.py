@@ -8,25 +8,50 @@ biofield_spatial_percepton.py
 BIOFIELD MODEL
 Raccordement entre information de Shapley et géométrie spatiale physique.
 
-Objectifs :
-1. Associer une contribution informationnelle phi_k à chaque cellule.
-2. Définir chaque cellule par sa position et ses dimensions en mm.
-3. Calculer son volume physique en mm³.
-4. Vérifier que les cellules ne se chevauchent pas.
-5. Calculer le volume perceptif effectif V_P.
-6. Exprimer V_P en perceptons selon une unité de référence choisie.
+Auteur : Xioranne Lessard — Axiomes Base Labs
 
-Convention géométrique :
-- Cellules parallélépipédiques rectangles.
-- Axes cartésiens x, y, z.
-- Coordonnées et dimensions en millimètres.
-- Cellules non chevauchantes.
-- Les frontières communes sont permises.
+Architecture :
+1. Constantes
+2. Structure SpatialCell
+3. Validation géométrique tridimensionnelle
+4. Structure SpatialPerceptonResult
+5. Calcul du volume perceptif effectif
+6. Raccordement direct avec GaussianShapleyAllocator
+7. Affichage détaillé des résultats
+8. Démonstration synthétique
+9. Tests unitaires
+10. Exécution autonome
 
-IMPORTANT :
-La démonstration intégrée utilise des données synthétiques.
-Pour une mesure empirique, les coordonnées et dimensions doivent
-provenir d'un dispositif de mesure réel.
+Fondement mathématique :
+
+    p_k = phi_k / sum(phi_j)
+
+    rho_k = p_k / Delta_V_k
+
+    V_P = 1 / sum(p_k**2 / Delta_V_k)
+
+Le volume perceptif effectif est une mesure volumique
+d'occupation informationnelle.
+
+Il vérifie :
+
+    0 < V_P <= V_spatial
+
+L'égalité V_P = V_spatial est obtenue lorsque la densité
+informationnelle est uniforme sur le domaine spatial.
+
+Convention :
+    1 percepton = 1 mm³ par défaut.
+
+Cette unité est conventionnelle et ne constitue pas
+un étalonnage physiologique.
+
+Géométrie :
+    - Cellules parallélépipédiques rectangles.
+    - Coordonnées cartésiennes x, y, z.
+    - Dimensions en millimètres.
+    - Chevauchements volumiques interdits.
+    - Frontières communes autorisées.
 
 Dépendances : bibliothèque standard Python uniquement.
 """
@@ -46,12 +71,17 @@ import unittest
 
 GEOMETRY_TOL = 1e-9
 
-# Définition conventionnelle initiale :
-# 1 percepton = 1 mm³ de volume de référence.
+# Convention initiale :
+# 1 percepton = 1 mm³.
 #
-# Cette valeur est une convention d'unité, pas un étalonnage
-# biologique ou physiologique.
+# Cette valeur définit une unité volumique conventionnelle.
+# Elle ne représente pas une mesure physiologique étalonnée.
+
 DEFAULT_PERCEPTON_MM3 = 1.0
+
+AXIS_COUNT = 3
+
+AXES = ("x", "y", "z")
 
 
 # ============================================================
@@ -63,65 +93,147 @@ class SpatialCell:
     """
     Cellule spatiale parallélépipédique.
 
+    name :
+        Identifiant unique de la cellule.
+
     origin_mm :
-        Coordonnées du coin inférieur de la cellule (x, y, z).
+        Coordonnées du coin inférieur (x, y, z).
 
     size_mm :
         Dimensions physiques (longueur, largeur, hauteur).
 
-    Les coordonnées sont exprimées en mm.
+    Toutes les coordonnées et dimensions sont exprimées en mm.
     """
 
     name: str
+
     origin_mm: tuple[float, float, float]
+
     size_mm: tuple[float, float, float]
 
     def validate(self) -> None:
-        if not self.name.strip():
-            raise ValueError("Le nom d'une cellule ne peut pas être vide.")
+        """Valide la structure et les paramètres géométriques."""
 
-        if len(self.origin_mm) != 3:
+        if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError(
-                f"{self.name}: origin_mm doit contenir trois coordonnées."
+                "Le nom d'une cellule ne peut pas être vide."
             )
 
-        if len(self.size_mm) != 3:
+        if len(self.origin_mm) != AXIS_COUNT:
             raise ValueError(
-                f"{self.name}: size_mm doit contenir trois dimensions."
+                f"{self.name}: origin_mm doit contenir "
+                "trois coordonnées."
+            )
+
+        if len(self.size_mm) != AXIS_COUNT:
+            raise ValueError(
+                f"{self.name}: size_mm doit contenir "
+                "trois dimensions."
             )
 
         for axis, value in enumerate(self.origin_mm):
-            if not isfinite(float(value)):
+
+            try:
+                value = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(
-                    f"{self.name}: coordonnée non finie sur l'axe {axis}."
+                    f"{self.name}: coordonnée invalide "
+                    f"sur l'axe {AXES[axis]}."
+                ) from exc
+
+            if not isfinite(value):
+                raise ValueError(
+                    f"{self.name}: coordonnée non finie "
+                    f"sur l'axe {AXES[axis]}."
                 )
 
         for axis, value in enumerate(self.size_mm):
-            value = float(value)
+
+            try:
+                value = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"{self.name}: dimension invalide "
+                    f"sur l'axe {AXES[axis]}."
+                ) from exc
 
             if not isfinite(value) or value <= 0.0:
                 raise ValueError(
-                    f"{self.name}: dimension invalide sur l'axe {axis}."
+                    f"{self.name}: dimension invalide "
+                    f"sur l'axe {AXES[axis]}."
+                )
+
+        # Vérification des coordonnées supérieures.
+        for axis in range(AXIS_COUNT):
+
+            upper = (
+                float(self.origin_mm[axis])
+                + float(self.size_mm[axis])
+            )
+
+            if not isfinite(upper):
+                raise ValueError(
+                    f"{self.name}: débordement géométrique "
+                    f"sur l'axe {AXES[axis]}."
                 )
 
     @property
     def volume_mm3(self) -> float:
+        """Retourne le volume physique de la cellule en mm³."""
+
         self.validate()
-        return prod(float(v) for v in self.size_mm)
+
+        volume = prod(
+            float(value)
+            for value in self.size_mm
+        )
+
+        if not isfinite(volume) or volume <= 0.0:
+            raise ArithmeticError(
+                f"{self.name}: volume physique non représentable."
+            )
+
+        return volume
 
     @property
     def upper_mm(self) -> tuple[float, float, float]:
+        """Retourne les coordonnées du coin supérieur."""
+
         self.validate()
 
         return tuple(
             float(origin) + float(size)
-            for origin, size in zip(self.origin_mm, self.size_mm)
+            for origin, size in zip(
+                self.origin_mm,
+                self.size_mm,
+            )
         )
 
 
 # ============================================================
 # 3. VALIDATION GÉOMÉTRIQUE
 # ============================================================
+
+def validate_geometry_tolerance(
+    tolerance: float = GEOMETRY_TOL,
+) -> float:
+    """Valide la tolérance géométrique absolue exprimée en mm."""
+
+    try:
+        tolerance = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            "La tolérance géométrique doit être numérique."
+        ) from exc
+
+    if not isfinite(tolerance) or tolerance < 0.0:
+        raise ValueError(
+            "La tolérance géométrique doit être finie "
+            "et positive ou nulle."
+        )
+
+    return tolerance
+
 
 def cells_overlap(
     cell_a: SpatialCell,
@@ -131,9 +243,13 @@ def cells_overlap(
     """
     Détecte un chevauchement volumique entre deux cellules.
 
-    Un contact sur une frontière ou une arête n'est pas
-    considéré comme un chevauchement volumique.
+    Un contact sur une frontière, une arête ou un sommet
+    n'est pas considéré comme un chevauchement volumique.
+
+    La tolérance est une tolérance absolue exprimée en mm.
     """
+
+    tolerance = validate_geometry_tolerance(tolerance)
 
     cell_a.validate()
     cell_b.validate()
@@ -141,14 +257,15 @@ def cells_overlap(
     upper_a = cell_a.upper_mm
     upper_b = cell_b.upper_mm
 
-    for axis in range(3):
+    for axis in range(AXIS_COUNT):
+
         lower_a = float(cell_a.origin_mm[axis])
         lower_b = float(cell_b.origin_mm[axis])
 
-        overlap_length = min(
-            upper_a[axis],
-            upper_b[axis],
-        ) - max(lower_a, lower_b)
+        overlap_length = (
+            min(upper_a[axis], upper_b[axis])
+            - max(lower_a, lower_b)
+        )
 
         if overlap_length <= tolerance:
             return False
@@ -158,9 +275,24 @@ def cells_overlap(
 
 def validate_spatial_cells(
     cells: Sequence[SpatialCell],
+    tolerance: float = GEOMETRY_TOL,
 ) -> None:
-    if not cells:
-        raise ValueError("Aucune cellule spatiale fournie.")
+    """
+    Valide l'ensemble spatial.
+
+    Contrôles :
+        - présence de cellules ;
+        - validité de chaque cellule ;
+        - unicité des noms ;
+        - absence de chevauchement volumique.
+    """
+
+    tolerance = validate_geometry_tolerance(tolerance)
+
+    if len(cells) == 0:
+        raise ValueError(
+            "Aucune cellule spatiale fournie."
+        )
 
     for cell in cells:
         cell.validate()
@@ -168,10 +300,17 @@ def validate_spatial_cells(
     names = [cell.name for cell in cells]
 
     if len(names) != len(set(names)):
-        raise ValueError("Les noms des cellules doivent être uniques.")
+        raise ValueError(
+            "Les noms des cellules doivent être uniques."
+        )
 
     for cell_a, cell_b in combinations(cells, 2):
-        if cells_overlap(cell_a, cell_b):
+
+        if cells_overlap(
+            cell_a,
+            cell_b,
+            tolerance=tolerance,
+        ):
             raise ValueError(
                 "Chevauchement spatial détecté entre "
                 f"{cell_a.name} et {cell_b.name}."
@@ -179,74 +318,103 @@ def validate_spatial_cells(
 
 
 # ============================================================
-# 4. RÉSULTAT DU CALCUL
+# 4. STRUCTURE DU RÉSULTAT
 # ============================================================
 
 @dataclass(frozen=True)
 class SpatialPerceptonResult:
+    """
+    Résultat complet du calcul spatial.
+
+    Les champs originaux sont conservés afin de préserver
+    la compatibilité avec les utilisateurs du module.
+    """
+
     information_bits: float
+
     probabilities: tuple[float, ...]
+
     densities_per_mm3: tuple[float, ...]
+
     cell_volumes_mm3: tuple[float, ...]
+
     total_spatial_volume_mm3: float
+
     effective_volume_mm3: float
+
     percepton_reference_mm3: float
+
     percepton_count: float
+
     spatial_efficiency: float
+
+    @property
+    def information_density_uniformity(self) -> float:
+        """
+        Mesure la proximité avec une densité uniforme.
+
+        Valeur comprise entre 0 et 1.
+
+        1 correspond à une densité uniforme.
+
+        Cette mesure est une statistique descriptive,
+        et non une mesure physiologique.
+        """
+
+        if not self.densities_per_mm3:
+            return 0.0
+
+        maximum = max(self.densities_per_mm3)
+
+        if maximum <= 0.0:
+            return 0.0
+
+        minimum = min(self.densities_per_mm3)
+
+        return minimum / maximum
+
+    @property
+    def effective_volume_ratio(self) -> float:
+        """Rapport du volume effectif au volume spatial total."""
+
+        return self.spatial_efficiency
 
 
 # ============================================================
 # 5. CALCUL DU VOLUME PERCEPTIF
 # ============================================================
 
-def compute_spatial_percepton(
+def _normalize_contributions(
     phi: Sequence[float],
-    cells: Sequence[SpatialCell],
-    percepton_reference_mm3: float = DEFAULT_PERCEPTON_MM3,
-) -> SpatialPerceptonResult:
+) -> tuple[list[float], float]:
     """
-    Calcule le volume perceptif effectif à partir de :
+    Normalise les contributions informationnelles.
 
-        phi_k : contribution informationnelle de Shapley en bits.
-        cells : cellules spatiales physiques.
-        percepton_reference_mm3 : volume de référence d'un percepton.
+    Une mise à l'échelle préalable par le maximum évite
+    les débordements pendant la normalisation.
 
-    Formules :
+    Retour :
+        probabilities
+        total_information
 
-        p_k = phi_k / somme(phi)
-
-        rho_k = p_k / delta_V_k
-
-        V_P = 1 / somme(p_k² / delta_V_k)
-
-        N_P = V_P / V_reference
-
-    Résultat volumique exprimé en mm³.
+    Les contributions doivent être finies et non négatives.
     """
 
-    if len(phi) != len(cells):
+    if len(phi) == 0:
         raise ValueError(
-            "Le nombre de contributions Shapley doit correspondre "
-            "au nombre de cellules spatiales."
+            "Aucune contribution informationnelle fournie."
         )
-
-    if not phi:
-        raise ValueError("Aucune contribution informationnelle fournie.")
-
-    reference = float(percepton_reference_mm3)
-
-    if not isfinite(reference) or reference <= 0.0:
-        raise ValueError(
-            "Le volume de référence du percepton doit être "
-            "strictement positif et fini."
-        )
-
-    validate_spatial_cells(cells)
 
     contributions = []
 
     for k, value in enumerate(phi):
-        value = float(value)
+
+        try:
+            value = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                f"La contribution phi[{k}] est invalide."
+            ) from exc
 
         if not isfinite(value):
             raise ValueError(
@@ -260,34 +428,168 @@ def compute_spatial_percepton(
 
         contributions.append(value)
 
-    total_information = fsum(contributions)
+    maximum = max(contributions)
 
-    if not isfinite(total_information) or total_information <= 0.0:
+    if maximum <= 0.0:
         raise ValueError(
             "L'information totale doit être strictement positive."
         )
+
+    # Normalisation mise à l'échelle.
+    scaled = [
+        value / maximum
+        for value in contributions
+    ]
+
+    scaled_total = fsum(scaled)
+
+    if not isfinite(scaled_total) or scaled_total <= 0.0:
+        raise ArithmeticError(
+            "Impossible de normaliser les contributions."
+        )
+
+    probabilities = [
+        value / scaled_total
+        for value in scaled
+    ]
+
+    # Conservation de la valeur physique totale.
+    try:
+        total_information = fsum(contributions)
+    except OverflowError as exc:
+        raise ArithmeticError(
+            "L'information totale dépasse la capacité numérique."
+        ) from exc
+
+    if not isfinite(total_information):
+        raise ArithmeticError(
+            "L'information totale n'est pas représentable."
+        )
+
+    return probabilities, total_information
+
+
+def compute_spatial_percepton(
+    phi: Sequence[float],
+    cells: Sequence[SpatialCell],
+    percepton_reference_mm3: float = DEFAULT_PERCEPTON_MM3,
+) -> SpatialPerceptonResult:
+    """
+    Calcule le volume perceptif effectif.
+
+    Entrées :
+        phi :
+            Contributions informationnelles de Shapley en bits.
+
+        cells :
+            Cellules spatiales physiques.
+
+        percepton_reference_mm3 :
+            Volume conventionnel d'un percepton.
+
+    Formules :
+
+        p_k = phi_k / somme(phi)
+
+        rho_k = p_k / Delta_V_k
+
+        V_P = 1 / somme(p_k² / Delta_V_k)
+
+        N_P = V_P / V_reference
+
+    Propriétés :
+
+        0 < V_P <= V_spatial
+
+        Si rho_k est constant :
+            V_P = V_spatial
+
+        Si phi_k = 0 :
+            La cellule correspondante ne contribue pas
+            au terme informationnel du volume effectif.
+
+    Le résultat volumique est exprimé en mm³.
+    """
+
+    if len(phi) != len(cells):
+        raise ValueError(
+            "Le nombre de contributions Shapley doit correspondre "
+            "au nombre de cellules spatiales."
+        )
+
+    if len(phi) == 0:
+        raise ValueError(
+            "Aucune contribution informationnelle fournie."
+        )
+
+    try:
+        reference = float(percepton_reference_mm3)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            "Le volume de référence doit être numérique."
+        ) from exc
+
+    if not isfinite(reference) or reference <= 0.0:
+        raise ValueError(
+            "Le volume de référence du percepton doit être "
+            "strictement positif et fini."
+        )
+
+    validate_spatial_cells(cells)
+
+    probabilities, total_information = (
+        _normalize_contributions(phi)
+    )
 
     volumes = [
         cell.volume_mm3
         for cell in cells
     ]
 
-    total_spatial_volume = fsum(volumes)
+    try:
+        total_spatial_volume = fsum(volumes)
+    except OverflowError as exc:
+        raise ArithmeticError(
+            "Le volume spatial total dépasse la capacité numérique."
+        ) from exc
 
-    probabilities = [
-        value / total_information
-        for value in contributions
-    ]
+    if (
+        not isfinite(total_spatial_volume)
+        or total_spatial_volume <= 0.0
+    ):
+        raise ArithmeticError(
+            "Le volume spatial total est invalide."
+        )
 
+    # Densité informationnelle locale.
     densities = [
         probability / volume
-        for probability, volume in zip(probabilities, volumes)
+        for probability, volume in zip(
+            probabilities,
+            volumes,
+        )
     ]
 
-    inverse_effective_volume = fsum(
-        (probability * probability) / volume
-        for probability, volume in zip(probabilities, volumes)
-    )
+    # Terme quadratique de concentration informationnelle.
+    inverse_terms = []
+
+    for probability, volume in zip(
+        probabilities,
+        volumes,
+    ):
+
+        term = (
+            probability * probability
+        ) / volume
+
+        if not isfinite(term):
+            raise ArithmeticError(
+                "Terme de concentration non fini."
+            )
+
+        inverse_terms.append(term)
+
+    inverse_effective_volume = fsum(inverse_terms)
 
     if (
         not isfinite(inverse_effective_volume)
@@ -299,14 +601,40 @@ def compute_spatial_percepton(
 
     effective_volume = 1.0 / inverse_effective_volume
 
-    percepton_count = effective_volume / reference
+    if (
+        not isfinite(effective_volume)
+        or effective_volume <= 0.0
+    ):
+        raise ArithmeticError(
+            "Volume perceptif effectif non représentable."
+        )
+
+    percepton_count = (
+        effective_volume / reference
+    )
+
+    if not isfinite(percepton_count):
+        raise ArithmeticError(
+            "Nombre de perceptons non représentable."
+        )
 
     spatial_efficiency = (
         effective_volume / total_spatial_volume
     )
 
-    if not isfinite(effective_volume):
-        raise ArithmeticError("Volume effectif non fini.")
+    # Vérification de l'invariant géométrico-informationnel.
+    numerical_tolerance = 1e-12
+
+    if spatial_efficiency > 1.0 + numerical_tolerance:
+        raise ArithmeticError(
+            "Violation de l'invariant V_P <= V_spatial."
+        )
+
+    # Correction des très faibles dépassements d'arrondi.
+    spatial_efficiency = min(
+        1.0,
+        max(0.0, spatial_efficiency),
+    )
 
     return SpatialPerceptonResult(
         information_bits=total_information,
@@ -334,19 +662,35 @@ def estimate_from_allocator(
     Utilise directement un GaussianShapleyAllocator existant.
 
     L'allocateur doit fournir :
+
         compute_shapley_values()
 
     Chaque joueur Shapley doit correspondre à une cellule spatiale.
 
-    Cette fonction ne modifie pas l'estimateur original.
+    L'allocateur original n'est ni modifié ni reconstruit.
+
+    Cette fonction assure uniquement le raccordement
+    entre les contributions informationnelles et
+    les cellules géométriques.
     """
 
-    if not hasattr(allocator, "compute_shapley_values"):
+    if not hasattr(
+        allocator,
+        "compute_shapley_values",
+    ):
         raise TypeError(
-            "L'allocateur doit fournir compute_shapley_values()."
+            "L'allocateur doit fournir "
+            "compute_shapley_values()."
         )
 
-    phi = allocator.compute_shapley_values()
+    method = allocator.compute_shapley_values
+
+    if not callable(method):
+        raise TypeError(
+            "compute_shapley_values doit être appelable."
+        )
+
+    phi = method()
 
     return compute_spatial_percepton(
         phi=phi,
@@ -356,72 +700,109 @@ def estimate_from_allocator(
 
 
 # ============================================================
-# 7. AFFICHAGE DES RÉSULTATS
+# 7. AFFICHAGE DÉTAILLÉ DES RÉSULTATS
 # ============================================================
 
 def print_result(
     result: SpatialPerceptonResult,
     cells: Sequence[SpatialCell],
 ) -> None:
+    """Affiche les résultats géométriques et informationnels."""
 
-    print("=" * 68)
+    if len(cells) != len(result.probabilities):
+        raise ValueError(
+            "Les cellules ne correspondent pas au résultat fourni."
+        )
+
+    print("=" * 72)
+
     print("BIOFIELD MODEL")
     print("VOLUME PERCEPTIF SPATIAL — PERCEPTON")
-    print("=" * 68)
+
+    print("=" * 72)
 
     print(
         f"\nInformation totale : "
-        f"{result.information_bits:.9f} bits"
+        f"{result.information_bits:.12g} bits"
     )
 
     print("\nCELLULES SPATIALES")
 
     for index, cell in enumerate(cells):
+
         print(f"\n  Cellule : {cell.name}")
-        print(f"    Origine (mm) : {cell.origin_mm}")
-        print(f"    Dimensions (mm) : {cell.size_mm}")
+
         print(
-            f"    Volume : "
-            f"{result.cell_volumes_mm3[index]:.6f} mm³"
+            f"    Origine (mm) : "
+            f"{cell.origin_mm}"
         )
+
         print(
-            f"    Probabilité : "
-            f"{result.probabilities[index]:.9f}"
+            f"    Dimensions (mm) : "
+            f"{cell.size_mm}"
         )
+
         print(
-            f"    Densité : "
-            f"{result.densities_per_mm3[index]:.9f} mm⁻³"
+            f"    Volume physique : "
+            f"{result.cell_volumes_mm3[index]:.9f} mm³"
+        )
+
+        print(
+            f"    Probabilité informationnelle : "
+            f"{result.probabilities[index]:.12f}"
+        )
+
+        print(
+            f"    Densité informationnelle : "
+            f"{result.densities_per_mm3[index]:.12g} mm⁻³"
         )
 
     print("\nRÉSULTAT VOLUMIQUE")
 
     print(
         f"  Volume spatial total : "
-        f"{result.total_spatial_volume_mm3:.6f} mm³"
+        f"{result.total_spatial_volume_mm3:.9f} mm³"
     )
 
     print(
         f"  Volume perceptif effectif : "
-        f"{result.effective_volume_mm3:.9f} mm³"
+        f"{result.effective_volume_mm3:.12f} mm³"
     )
 
     print(
-        f"  Référence : "
-        f"1 percepton = "
-        f"{result.percepton_reference_mm3:.6f} mm³"
+        f"  Référence : 1 percepton = "
+        f"{result.percepton_reference_mm3:.9f} mm³"
     )
 
     print(
         f"  Nombre de perceptons : "
-        f"{result.percepton_count:.9f}"
+        f"{result.percepton_count:.12f}"
     )
 
     print(
         f"  Efficacité spatiale : "
-        f"{result.spatial_efficiency:.9f}"
+        f"{result.spatial_efficiency:.12f}"
     )
 
-    print("\n" + "=" * 68)
+    print(
+        f"  Uniformité de densité : "
+        f"{result.information_density_uniformity:.12f}"
+    )
+
+    print("\nINVARIANTS")
+
+    print(
+        f"  V_P > 0 : "
+        f"{result.effective_volume_mm3 > 0.0}"
+    )
+
+    print(
+        f"  V_P <= V_spatial : "
+        f"{result.effective_volume_mm3 "
+        f"<= result.total_spatial_volume_mm3 * (1.0 + 1e-12)}"
+    )
+
+    print("\n" + "=" * 72)
 
 
 # ============================================================
@@ -430,22 +811,26 @@ def print_result(
 
 def run_demo() -> None:
     """
-    Démonstration avec deux cellules fictives.
+    Démonstration synthétique avec deux cellules contiguës.
 
-    Ces coordonnées ne sont pas des mesures biologiques.
+    Les coordonnées et contributions sont fictives.
+    Elles ne constituent pas des mesures biologiques.
     """
 
     cells = [
+
         SpatialCell(
             name="cellule_A",
             origin_mm=(0.0, 0.0, 0.0),
             size_mm=(10.0, 10.0, 10.0),
         ),
+
         SpatialCell(
             name="cellule_B",
             origin_mm=(10.0, 0.0, 0.0),
             size_mm=(10.0, 10.0, 10.0),
         ),
+
     ]
 
     # Contributions synthétiques en bits.
@@ -457,7 +842,11 @@ def run_demo() -> None:
         percepton_reference_mm3=1.0,
     )
 
-    print("\nDÉMONSTRATION SYNTHÉTIQUE — PAS UNE MESURE RÉELLE")
+    print(
+        "\nDÉMONSTRATION SYNTHÉTIQUE "
+        "— PAS UNE MESURE RÉELLE"
+    )
+
     print_result(result, cells)
 
 
@@ -466,22 +855,32 @@ def run_demo() -> None:
 # ============================================================
 
 class TestSpatialPercepton(unittest.TestCase):
+    """Tests du calcul spatial et informationnel."""
 
     def setUp(self):
+
         self.cells = [
+
             SpatialCell(
                 "A",
                 (0.0, 0.0, 0.0),
                 (10.0, 10.0, 10.0),
             ),
+
             SpatialCell(
                 "B",
                 (10.0, 0.0, 0.0),
                 (10.0, 10.0, 10.0),
             ),
+
         ]
 
+    # --------------------------------------------------------
+    # Tests fondamentaux
+    # --------------------------------------------------------
+
     def test_uniform_distribution(self):
+
         result = compute_spatial_percepton(
             [0.5, 0.5],
             self.cells,
@@ -493,6 +892,7 @@ class TestSpatialPercepton(unittest.TestCase):
         )
 
     def test_concentrated_distribution(self):
+
         result = compute_spatial_percepton(
             [1.0, 0.0],
             self.cells,
@@ -504,23 +904,26 @@ class TestSpatialPercepton(unittest.TestCase):
         )
 
     def test_total_information_conservation(self):
+
         result = compute_spatial_percepton(
             [0.2, 0.8],
             self.cells,
         )
 
         self.assertAlmostEqual(
-            sum(result.probabilities),
+            fsum(result.probabilities),
             1.0,
         )
 
     def test_physical_volume(self):
+
         self.assertAlmostEqual(
             self.cells[0].volume_mm3,
             1000.0,
         )
 
     def test_reference_unit(self):
+
         result = compute_spatial_percepton(
             [0.5, 0.5],
             self.cells,
@@ -532,79 +935,532 @@ class TestSpatialPercepton(unittest.TestCase):
             200.0,
         )
 
+    # --------------------------------------------------------
+    # Tests géométriques
+    # --------------------------------------------------------
+
     def test_overlap_rejected(self):
+
         overlapping = [
+
             SpatialCell(
                 "A",
                 (0.0, 0.0, 0.0),
                 (10.0, 10.0, 10.0),
             ),
+
             SpatialCell(
                 "B",
                 (5.0, 0.0, 0.0),
                 (10.0, 10.0, 10.0),
             ),
+
         ]
 
         with self.assertRaises(ValueError):
+
             compute_spatial_percepton(
                 [0.5, 0.5],
                 overlapping,
             )
 
-    def test_invalid_negative_information(self):
+    def test_shared_boundary_allowed(self):
+
+        self.assertFalse(
+            cells_overlap(
+                self.cells[0],
+                self.cells[1],
+            )
+        )
+
+    def test_duplicate_names_rejected(self):
+
+        invalid = [
+
+            SpatialCell(
+                "A",
+                (0.0, 0.0, 0.0),
+                (1.0, 1.0, 1.0),
+            ),
+
+            SpatialCell(
+                "A",
+                (2.0, 0.0, 0.0),
+                (1.0, 1.0, 1.0),
+            ),
+
+        ]
+
         with self.assertRaises(ValueError):
+
+            validate_spatial_cells(invalid)
+
+    def test_invalid_cell_dimension_rejected(self):
+
+        invalid_cells = [
+
+            SpatialCell(
+                "A",
+                (0.0, 0.0, 0.0),
+                (10.0, 0.0, 10.0),
+            ),
+
+        ]
+
+        with self.assertRaises(ValueError):
+
+            compute_spatial_percepton(
+                [1.0],
+                invalid_cells,
+            )
+
+    def test_invalid_non_finite_coordinate_rejected(self):
+
+        invalid = SpatialCell(
+            "A",
+            (float("inf"), 0.0, 0.0),
+            (1.0, 1.0, 1.0),
+        )
+
+        with self.assertRaises(ValueError):
+            invalid.validate()
+
+    def test_invalid_tolerance_rejected(self):
+
+        with self.assertRaises(ValueError):
+
+            cells_overlap(
+                self.cells[0],
+                self.cells[1],
+                tolerance=-1.0,
+            )
+
+    # --------------------------------------------------------
+    # Tests informationnels
+    # --------------------------------------------------------
+
+    def test_invalid_negative_information(self):
+
+        with self.assertRaises(ValueError):
+
             compute_spatial_percepton(
                 [-0.1, 1.1],
                 self.cells,
             )
 
     def test_zero_information_rejected(self):
+
         with self.assertRaises(ValueError):
+
             compute_spatial_percepton(
                 [0.0, 0.0],
                 self.cells,
             )
 
     def test_mismatched_dimensions_rejected(self):
+
         with self.assertRaises(ValueError):
+
             compute_spatial_percepton(
                 [1.0],
                 self.cells,
             )
 
-    def test_invalid_cell_dimension_rejected(self):
-        invalid_cells = [
+    def test_zero_contribution_has_zero_density(self):
+
+        result = compute_spatial_percepton(
+            [1.0, 0.0],
+            self.cells,
+        )
+
+        self.assertEqual(
+            result.densities_per_mm3[1],
+            0.0,
+        )
+
+    def test_probability_scaling_invariance(self):
+
+        result_a = compute_spatial_percepton(
+            [0.2, 0.8],
+            self.cells,
+        )
+
+        result_b = compute_spatial_percepton(
+            [2.0, 8.0],
+            self.cells,
+        )
+
+        self.assertAlmostEqual(
+            result_a.effective_volume_mm3,
+            result_b.effective_volume_mm3,
+        )
+
+    def test_large_contributions_normalization(self):
+
+        result = compute_spatial_percepton(
+            [1e300, 1e300],
+            self.cells,
+        )
+
+        self.assertAlmostEqual(
+            result.probabilities[0],
+            0.5,
+        )
+
+        self.assertAlmostEqual(
+            result.probabilities[1],
+            0.5,
+        )
+
+    def test_information_total_overflow_rejected(self):
+
+        with self.assertRaises(ArithmeticError):
+
+            compute_spatial_percepton(
+                [1e308, 1e308],
+                self.cells,
+            )
+
+    # --------------------------------------------------------
+    # Tests de volume et d'invariants
+    # --------------------------------------------------------
+
+    def test_effective_volume_upper_bound(self):
+
+        result = compute_spatial_percepton(
+            [0.15, 0.85],
+            self.cells,
+        )
+
+        self.assertLessEqual(
+            result.effective_volume_mm3,
+            result.total_spatial_volume_mm3,
+        )
+
+    def test_effective_volume_positive(self):
+
+        result = compute_spatial_percepton(
+            [0.3, 0.7],
+            self.cells,
+        )
+
+        self.assertGreater(
+            result.effective_volume_mm3,
+            0.0,
+        )
+
+    def test_uniform_density_with_unequal_cells(self):
+
+        cells = [
+
             SpatialCell(
                 "A",
                 (0.0, 0.0, 0.0),
-                (10.0, 0.0, 10.0),
+                (10.0, 10.0, 10.0),
             ),
+
+            SpatialCell(
+                "B",
+                (10.0, 0.0, 0.0),
+                (20.0, 10.0, 10.0),
+            ),
+
         ]
 
-        with self.assertRaises(ValueError):
-            compute_spatial_percepton(
-                [1.0],
-                invalid_cells,
+        # Volumes : 1000 et 2000 mm³.
+        # Probabilités proportionnelles aux volumes :
+        # 1/3 et 2/3.
+        #
+        # Les densités sont donc égales.
+
+        result = compute_spatial_percepton(
+            [1.0, 2.0],
+            cells,
+        )
+
+        self.assertAlmostEqual(
+            result.effective_volume_mm3,
+            3000.0,
+        )
+
+        self.assertAlmostEqual(
+            result.information_density_uniformity,
+            1.0,
+        )
+
+    def test_uniform_probability_unequal_volumes(self):
+
+        cells = [
+
+            SpatialCell(
+                "A",
+                (0.0, 0.0, 0.0),
+                (10.0, 10.0, 10.0),
+            ),
+
+            SpatialCell(
+                "B",
+                (10.0, 0.0, 0.0),
+                (20.0, 10.0, 10.0),
+            ),
+
+        ]
+
+        result = compute_spatial_percepton(
+            [1.0, 1.0],
+            cells,
+        )
+
+        # Distribution de probabilités uniforme,
+        # mais volumes physiques différents.
+
+        self.assertLess(
+            result.effective_volume_mm3,
+            result.total_spatial_volume_mm3,
+        )
+
+    # --------------------------------------------------------
+    # Tests d'invariance géométrique
+    # --------------------------------------------------------
+
+    def test_spatial_scale_invariance(self):
+
+        original = compute_spatial_percepton(
+            [0.3, 0.7],
+            self.cells,
+        )
+
+        scale = 2.0
+
+        scaled_cells = [
+
+            SpatialCell(
+                cell.name,
+                tuple(
+                    coordinate * scale
+                    for coordinate in cell.origin_mm
+                ),
+                tuple(
+                    dimension * scale
+                    for dimension in cell.size_mm
+                ),
             )
+
+            for cell in self.cells
+
+        ]
+
+        scaled = compute_spatial_percepton(
+            [0.3, 0.7],
+            scaled_cells,
+        )
+
+        self.assertAlmostEqual(
+            scaled.effective_volume_mm3,
+            original.effective_volume_mm3 * scale**3,
+        )
+
+        self.assertAlmostEqual(
+            scaled.spatial_efficiency,
+            original.spatial_efficiency,
+        )
+
+    def test_translation_invariance(self):
+
+        original = compute_spatial_percepton(
+            [0.3, 0.7],
+            self.cells,
+        )
+
+        translated_cells = [
+
+            SpatialCell(
+                cell.name,
+                tuple(
+                    coordinate + 100.0
+                    for coordinate in cell.origin_mm
+                ),
+                cell.size_mm,
+            )
+
+            for cell in self.cells
+
+        ]
+
+        translated = compute_spatial_percepton(
+            [0.3, 0.7],
+            translated_cells,
+        )
+
+        self.assertAlmostEqual(
+            original.effective_volume_mm3,
+            translated.effective_volume_mm3,
+        )
+
+    # --------------------------------------------------------
+    # Tests différentiels
+    # --------------------------------------------------------
+
+    def test_concentration_reduces_effective_volume(self):
+
+        uniform = compute_spatial_percepton(
+            [0.5, 0.5],
+            self.cells,
+        )
+
+        concentrated = compute_spatial_percepton(
+            [0.9, 0.1],
+            self.cells,
+        )
+
+        self.assertLess(
+            concentrated.effective_volume_mm3,
+            uniform.effective_volume_mm3,
+        )
+
+    def test_volume_symmetry_for_equal_cells(self):
+
+        result_a = compute_spatial_percepton(
+            [0.8, 0.2],
+            self.cells,
+        )
+
+        result_b = compute_spatial_percepton(
+            [0.2, 0.8],
+            self.cells,
+        )
+
+        self.assertAlmostEqual(
+            result_a.effective_volume_mm3,
+            result_b.effective_volume_mm3,
+        )
+
+    def test_density_uniformity_is_one(self):
+
+        result = compute_spatial_percepton(
+            [0.5, 0.5],
+            self.cells,
+        )
+
+        self.assertAlmostEqual(
+            result.information_density_uniformity,
+            1.0,
+        )
+
+    def test_density_uniformity_decreases(self):
+
+        result = compute_spatial_percepton(
+            [0.9, 0.1],
+            self.cells,
+        )
+
+        self.assertLess(
+            result.information_density_uniformity,
+            1.0,
+        )
+
+    # --------------------------------------------------------
+    # Tests de raccordement Shapley
+    # --------------------------------------------------------
+
+    def test_allocator_connection(self):
+
+        class MockAllocator:
+
+            def compute_shapley_values(self):
+                return [0.5, 0.5]
+
+        result = estimate_from_allocator(
+            MockAllocator(),
+            self.cells,
+        )
+
+        self.assertAlmostEqual(
+            result.effective_volume_mm3,
+            2000.0,
+        )
+
+    def test_invalid_allocator_rejected(self):
+
+        class InvalidAllocator:
+            pass
+
+        with self.assertRaises(TypeError):
+
+            estimate_from_allocator(
+                InvalidAllocator(),
+                self.cells,
+            )
+
+    def test_allocator_invalid_method_rejected(self):
+
+        class InvalidAllocator:
+
+            compute_shapley_values = 42
+
+        with self.assertRaises(TypeError):
+
+            estimate_from_allocator(
+                InvalidAllocator(),
+                self.cells,
+            )
+
+    # --------------------------------------------------------
+    # Tests du volume de référence
+    # --------------------------------------------------------
+
+    def test_invalid_reference_rejected(self):
+
+        with self.assertRaises(ValueError):
+
+            compute_spatial_percepton(
+                [0.5, 0.5],
+                self.cells,
+                percepton_reference_mm3=0.0,
+            )
+
+    def test_percepton_count_consistency(self):
+
+        result = compute_spatial_percepton(
+            [0.4, 0.6],
+            self.cells,
+            percepton_reference_mm3=5.0,
+        )
+
+        self.assertAlmostEqual(
+            result.percepton_count * 5.0,
+            result.effective_volume_mm3,
+        )
 
 
 # ============================================================
-# 10. EXÉCUTION
+# 10. EXÉCUTION AUTONOME
 # ============================================================
 
 def run_tests() -> None:
+    """Exécute la suite complète des tests unitaires."""
+
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestSpatialPercepton
     )
 
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    result = unittest.TextTestRunner(
+        verbosity=2
+    ).run(suite)
 
     if not result.wasSuccessful():
         raise SystemExit(1)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Point d'entrée autonome du module."""
+
     run_demo()
+
     print("\nTESTS UNITAIRES")
+
     run_tests()
+
+
+if __name__ == "__main__":
+    main()
