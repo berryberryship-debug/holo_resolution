@@ -85,6 +85,7 @@ Et finalement trouver cette unité (volumnique) de mesure :
 ## le percepton ℘ ou volume opérationnel Vₚ.
 
 
+
 Références théoriques
 
 - Pribram, K. H. (1971). Languages of the Brain: Experimental Paradoxes and Principles in Neuropsychology. Prentice-Hall.
