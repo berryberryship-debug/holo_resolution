@@ -3,15 +3,23 @@
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL — AUDIT DIFFÉRENTIEL DU KICKBACK MÉMORIEL
+ET DE SON RELAIS D'ACTIVATION
 
 Auteur : Xioranne Lessard — Axiomes Base Labs
 
 Objet
 -----
-Vérifier numériquement les sensibilités différentielles du kickback
-mémoriel et leur propagation vers le volume effectif de participation.
+Formaliser et auditer la chaîne :
 
-Le module est autonome et utilise uniquement la bibliothèque standard.
+    sollicitation active
+        -> relais de transition
+        -> activation latente
+        -> kickback de retour
+        -> reconfiguration du volume effectif
+
+Le relais est représenté par un paramètre scalaire R dans [0, 1].
+Il s'agit d'une représentation mathématique exploratoire de la
+fonction de transition, et non d'une mesure physique de la vacuité.
 
 Modèle
 ------
@@ -20,22 +28,42 @@ Pour les trajectoires actives a :
     x_a = q_a * exp(-d_a / lambda)
     P_app = 1 - prod_a(1 - x_a)
 
-    S = g * C_L * P_app
-    q_K = q_L * (1 - exp(-S))
+Intensité de sollicitation :
 
-Volume effectif
----------------
+    S = g * C_L * P_app
+
+Activation du relais :
+
+    A = R * (1 - exp(-S))
+
+Réponse de kickback :
+
+    q_K = q_L * A
+
+Volume effectif :
+
     m_k = b_k + q_K * r_k
     w_k = m_k / sum(m_j)
     V_eff = voxel_size**3 / sum(w_k**2)
 
-Les distributions r_k sont supposées normalisées et fixes pendant
-la différentiation. Le support spatial est donc considéré fixe.
+Dérivées
+--------
+Les dérivées analytiques couvrent :
+- q_latent
+- latent_charge
+- gain
+- P_app
+- chaque distance active
+- coupling_scale
+- relay_state
+- V_eff par rapport à q_K
+- V_eff par rapport aux distances
+- V_eff par rapport au relais
 
 Portée
 ------
-Cet audit vérifie la cohérence mathématique et numérique du modèle.
-Il ne constitue pas une validation physiologique du kickback mémoriel.
+Audit mathématique et numérique exploratoire.
+Aucune validation physiologique ou mesure directe de conscience.
 """
 
 from __future__ import annotations
@@ -46,9 +74,6 @@ from dataclasses import dataclass
 from typing import Sequence
 
 
-EPSILON = 1e-8
-
-
 def _require_probability(value: float, name: str) -> None:
     if not math.isfinite(value) or not 0.0 <= value <= 1.0:
         raise ValueError(f"{name} doit appartenir à [0, 1].")
@@ -56,7 +81,9 @@ def _require_probability(value: float, name: str) -> None:
 
 def _require_positive(value: float, name: str) -> None:
     if not math.isfinite(value) or value <= 0.0:
-        raise ValueError(f"{name} doit être strictement positif et fini.")
+        raise ValueError(
+            f"{name} doit être strictement positif et fini."
+        )
 
 
 def _normalize(
@@ -73,15 +100,15 @@ def _normalize(
 
     total = sum(values)
 
-    if total <= 0.0:
-        raise ValueError(f"La somme de {name} doit être positive.")
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError(f"La somme de {name} doit être positive et finie.")
 
     return tuple(v / total for v in values)
 
 
 @dataclass(frozen=True)
 class KickbackParameters:
-    """Paramètres du couplage latent-actif."""
+    """Paramètres de sollicitation, relais et réponse latente."""
 
     q_latent: float
     latent_charge: float
@@ -89,10 +116,12 @@ class KickbackParameters:
     active_probabilities: tuple[float, ...]
     distances: tuple[float, ...]
     coupling_scale: float
+    relay_state: float = 1.0
 
     def validate(self) -> None:
         _require_probability(self.q_latent, "q_latent")
         _require_probability(self.latent_charge, "latent_charge")
+        _require_probability(self.relay_state, "relay_state")
 
         if not math.isfinite(self.gain) or self.gain < 0.0:
             raise ValueError("gain doit être positif ou nul.")
@@ -102,7 +131,7 @@ class KickbackParameters:
 
         if len(self.active_probabilities) != len(self.distances):
             raise ValueError(
-                "Les probabilités et distances doivent avoir la même taille."
+                "Probabilités et distances doivent avoir la même taille."
             )
 
         for probability in self.active_probabilities:
@@ -119,17 +148,20 @@ class KickbackParameters:
 
 @dataclass(frozen=True)
 class KickbackDifferential:
-    """Résultats du calcul différentiel."""
+    """Résultats de l'activation et de ses sensibilités."""
 
     approach_probability: float
     response_strength: float
+    activation_probability: float
     kickback_probability: float
+
     d_qk_d_q_latent: float
     d_qk_d_latent_charge: float
     d_qk_d_gain: float
     d_qk_d_approach: float
     d_qk_d_distances: tuple[float, ...]
     d_qk_d_coupling_scale: float
+    d_qk_d_relay_state: float
 
 
 def calculate_approach_probability(
@@ -137,11 +169,14 @@ def calculate_approach_probability(
     distances: Sequence[float],
     coupling_scale: float,
 ) -> float:
-    """Calcule la probabilité d'approche combinée."""
+    """Calcule la sollicitation combinée des trajectoires actives."""
 
     _require_positive(coupling_scale, "coupling_scale")
 
-    if not active_probabilities or len(active_probabilities) != len(distances):
+    if not active_probabilities:
+        raise ValueError("Au moins une trajectoire active est requise.")
+
+    if len(active_probabilities) != len(distances):
         raise ValueError("Entrées actives incompatibles.")
 
     survival = 1.0
@@ -161,7 +196,7 @@ def calculate_approach_probability(
 def calculate_kickback_differential(
     parameters: KickbackParameters,
 ) -> KickbackDifferential:
-    """Calcule qK et ses dérivées analytiques."""
+    """Calcule l'activation, le kickback et les dérivées analytiques."""
 
     parameters.validate()
 
@@ -169,6 +204,7 @@ def calculate_kickback_differential(
     charge = parameters.latent_charge
     gain = parameters.gain
     scale = parameters.coupling_scale
+    relay = parameters.relay_state
 
     probabilities = parameters.active_probabilities
     distances = parameters.distances
@@ -182,24 +218,29 @@ def calculate_kickback_differential(
     response = gain * charge * approach
     exponential = math.exp(-response)
 
-    q_k = q_latent * (1.0 - exponential)
+    activation_base = 1.0 - exponential
+    activation = relay * activation_base
+    q_k = q_latent * activation
 
-    # Dérivées directes.
-    d_qk_d_q_latent = 1.0 - exponential
+    # Sensibilités directes.
+    d_qk_d_q_latent = activation
 
     d_qk_d_charge = (
-        gain * q_latent * approach * exponential
+        q_latent * relay * gain * approach * exponential
     )
 
     d_qk_d_gain = (
-        charge * q_latent * approach * exponential
+        q_latent * relay * charge * approach * exponential
     )
 
     d_qk_d_approach = (
-        gain * charge * q_latent * exponential
+        q_latent * relay * gain * charge * exponential
     )
 
-    # Dérivées par rapport à chaque distance active.
+    # Sensibilité au relais de transition.
+    d_qk_d_relay = q_latent * activation_base
+
+    # Dérivées par rapport aux distances actives.
     distance_derivatives = []
 
     for index, (q_a, distance) in enumerate(
@@ -222,13 +263,11 @@ def calculate_kickback_differential(
             -x_a / scale
         ) * survival_other
 
-        d_qk_d_distance = (
+        distance_derivatives.append(
             d_qk_d_approach * d_approach_d_distance
         )
 
-        distance_derivatives.append(d_qk_d_distance)
-
-    # Dérivée de P_app par rapport à lambda.
+    # Dérivée de P_app par rapport à l'échelle de couplage.
     d_approach_d_scale = 0.0
 
     for index, (q_a, distance) in enumerate(
@@ -258,6 +297,7 @@ def calculate_kickback_differential(
     return KickbackDifferential(
         approach_probability=approach,
         response_strength=response,
+        activation_probability=activation,
         kickback_probability=q_k,
         d_qk_d_q_latent=d_qk_d_q_latent,
         d_qk_d_latent_charge=d_qk_d_charge,
@@ -265,6 +305,7 @@ def calculate_kickback_differential(
         d_qk_d_approach=d_qk_d_approach,
         d_qk_d_distances=tuple(distance_derivatives),
         d_qk_d_coupling_scale=d_qk_d_scale,
+        d_qk_d_relay_state=d_qk_d_relay,
     )
 
 
@@ -274,28 +315,19 @@ def effective_volume(
     kickback_distribution: Sequence[float],
     voxel_size: float,
 ) -> float:
-    """
-    Volume effectif après ajout de la contribution du kickback.
-
-    Les masses de base et la distribution du kickback sont
-    considérées indépendantes de qK.
-    """
+    """Volume effectif après redistribution par le kickback."""
 
     _require_positive(voxel_size, "voxel_size")
     _require_probability(kickback_probability, "kickback_probability")
 
     if len(base_masses) != len(kickback_distribution):
-        raise ValueError(
-            "Les vecteurs spatiaux doivent avoir la même taille."
-        )
+        raise ValueError("Vecteurs spatiaux incompatibles.")
 
     if not base_masses:
         raise ValueError("Le support spatial ne peut pas être vide.")
 
     if any(not math.isfinite(m) or m < 0.0 for m in base_masses):
-        raise ValueError(
-            "Les masses de base doivent être positives ou nulles."
-        )
+        raise ValueError("Masses de base invalides.")
 
     distribution = _normalize(
         kickback_distribution,
@@ -309,8 +341,8 @@ def effective_volume(
 
     total_mass = sum(masses)
 
-    if total_mass <= 0.0:
-        raise ValueError("La masse totale doit être positive.")
+    if not math.isfinite(total_mass) or total_mass <= 0.0:
+        raise ValueError("La masse totale doit être positive et finie.")
 
     weights = [mass / total_mass for mass in masses]
     concentration = sum(weight ** 2 for weight in weights)
@@ -380,11 +412,7 @@ def volume_derivative_distance(
     kickback_distribution: Sequence[float],
     voxel_size: float,
 ) -> float:
-    """
-    Chaîne différentielle :
-
-        dV_eff/dd_a = dV_eff/dqK * dqK/dd_a
-    """
+    """Chaîne : dV_eff/dd_a = dV_eff/dqK * dqK/dd_a."""
 
     differential = calculate_kickback_differential(parameters)
 
@@ -398,9 +426,30 @@ def volume_derivative_distance(
         voxel_size,
     )
 
-    d_qk_d_distance = differential.d_qk_d_distances[distance_index]
+    return (
+        d_volume_d_qk
+        * differential.d_qk_d_distances[distance_index]
+    )
 
-    return d_volume_d_qk * d_qk_d_distance
+
+def volume_derivative_relay(
+    parameters: KickbackParameters,
+    base_masses: Sequence[float],
+    kickback_distribution: Sequence[float],
+    voxel_size: float,
+) -> float:
+    """Chaîne : dV_eff/dR = dV_eff/dqK * dqK/dR."""
+
+    differential = calculate_kickback_differential(parameters)
+
+    d_volume_d_qk = volume_derivative_qk(
+        base_masses,
+        differential.kickback_probability,
+        kickback_distribution,
+        voxel_size,
+    )
+
+    return d_volume_d_qk * differential.d_qk_d_relay_state
 
 
 def central_difference(
@@ -408,7 +457,7 @@ def central_difference(
     value: float,
     step: float = 1e-6,
 ) -> float:
-    """Approximation numérique d'une dérivée par différence centrale."""
+    """Approximation d'une dérivée par différence centrale."""
 
     if not math.isfinite(step) or step <= 0.0:
         raise ValueError("step doit être positif et fini.")
@@ -431,6 +480,7 @@ def replace_parameter(
         "active_probabilities": parameters.active_probabilities,
         "distances": parameters.distances,
         "coupling_scale": parameters.coupling_scale,
+        "relay_state": parameters.relay_state,
     }
 
     values.update(changes)
@@ -439,7 +489,7 @@ def replace_parameter(
 
 
 def audit_reference_case() -> dict[str, float]:
-    """Cas de référence reproductible pour l'audit."""
+    """Cas de référence reproductible."""
 
     parameters = KickbackParameters(
         q_latent=0.72,
@@ -448,6 +498,7 @@ def audit_reference_case() -> dict[str, float]:
         active_probabilities=(0.82, 0.64, 0.47),
         distances=(0.35, 0.80, 1.10),
         coupling_scale=0.75,
+        relay_state=0.80,
     )
 
     differential = calculate_kickback_differential(parameters)
@@ -463,22 +514,24 @@ def audit_reference_case() -> dict[str, float]:
         voxel_size,
     )
 
-    volume_gradient = volume_derivative_distance(
-        parameters,
-        0,
-        base_masses,
-        kickback_distribution,
-        voxel_size,
-    )
-
     return {
         "approach_probability": differential.approach_probability,
         "response_strength": differential.response_strength,
+        "relay_state": parameters.relay_state,
+        "activation_probability": differential.activation_probability,
         "kickback_probability": differential.kickback_probability,
         "effective_volume": volume,
-        "dqk_ddistance_0": differential.d_qk_d_distances[0],
-        "dqk_dscale": differential.d_qk_d_coupling_scale,
-        "dvolume_ddistance_0": volume_gradient,
+        "dqk_d_distance_0": differential.d_qk_d_distances[0],
+        "dqk_d_coupling_scale": differential.d_qk_d_coupling_scale,
+        "dqk_d_relay_state": differential.d_qk_d_relay_state,
+        "dvolume_d_distance_0": volume_derivative_distance(
+            parameters, 0, base_masses,
+            kickback_distribution, voxel_size,
+        ),
+        "dvolume_d_relay": volume_derivative_relay(
+            parameters, base_masses,
+            kickback_distribution, voxel_size,
+        ),
     }
 
 
@@ -492,17 +545,54 @@ class TestKickbackDifferential(unittest.TestCase):
             active_probabilities=(0.82, 0.64, 0.47),
             distances=(0.35, 0.80, 1.10),
             coupling_scale=0.75,
+            relay_state=0.80,
         )
+
+        self.base = (0.30, 0.22, 0.18, 0.12, 0.08)
+        self.distribution = (0.05, 0.10, 0.20, 0.30, 0.35)
+        self.voxel_size = 0.25
 
     def test_approach_probability_bounds(self):
         result = calculate_kickback_differential(self.parameters)
         self.assertGreaterEqual(result.approach_probability, 0.0)
         self.assertLessEqual(result.approach_probability, 1.0)
 
+    def test_activation_probability_bounds(self):
+        result = calculate_kickback_differential(self.parameters)
+        self.assertGreaterEqual(result.activation_probability, 0.0)
+        self.assertLessEqual(result.activation_probability, 1.0)
+
     def test_kickback_probability_bounds(self):
         result = calculate_kickback_differential(self.parameters)
         self.assertGreaterEqual(result.kickback_probability, 0.0)
         self.assertLessEqual(result.kickback_probability, 1.0)
+
+    def test_closed_relay_blocks_activation(self):
+        closed = replace_parameter(self.parameters, relay_state=0.0)
+        result = calculate_kickback_differential(closed)
+
+        self.assertGreater(result.approach_probability, 0.0)
+        self.assertEqual(result.activation_probability, 0.0)
+        self.assertEqual(result.kickback_probability, 0.0)
+
+    def test_open_relay_transmits_activation(self):
+        opened = replace_parameter(self.parameters, relay_state=1.0)
+        result = calculate_kickback_differential(opened)
+
+        self.assertGreater(result.activation_probability, 0.0)
+        self.assertGreater(result.kickback_probability, 0.0)
+
+    def test_no_approach_means_no_activation(self):
+        inactive = replace_parameter(
+            self.parameters,
+            active_probabilities=(0.0, 0.0, 0.0),
+        )
+
+        result = calculate_kickback_differential(inactive)
+
+        self.assertEqual(result.approach_probability, 0.0)
+        self.assertEqual(result.activation_probability, 0.0)
+        self.assertEqual(result.kickback_probability, 0.0)
 
     def test_derivative_q_latent(self):
         analytic = calculate_kickback_differential(
@@ -590,19 +680,33 @@ class TestKickbackDifferential(unittest.TestCase):
 
         self.assertAlmostEqual(analytic, numeric, places=7)
 
+    def test_derivative_relay_state(self):
+        analytic = calculate_kickback_differential(
+            self.parameters
+        ).d_qk_d_relay_state
+
+        numeric = central_difference(
+            lambda value: calculate_kickback_differential(
+                replace_parameter(
+                    self.parameters,
+                    relay_state=value,
+                )
+            ).kickback_probability,
+            self.parameters.relay_state,
+        )
+
+        self.assertAlmostEqual(analytic, numeric, places=7)
+
     def test_volume_derivative_qk(self):
-        base = (0.30, 0.22, 0.18, 0.12, 0.08)
-        distribution = (0.05, 0.10, 0.20, 0.30, 0.35)
         q_k = 0.35
-        voxel_size = 0.25
 
         analytic = volume_derivative_qk(
-            base, q_k, distribution, voxel_size
+            self.base, q_k, self.distribution, self.voxel_size
         )
 
         numeric = central_difference(
             lambda value: effective_volume(
-                base, value, distribution, voxel_size
+                self.base, value, self.distribution, self.voxel_size
             ),
             q_k,
         )
@@ -610,16 +714,12 @@ class TestKickbackDifferential(unittest.TestCase):
         self.assertAlmostEqual(analytic, numeric, places=7)
 
     def test_volume_distance_chain_rule(self):
-        base = (0.30, 0.22, 0.18, 0.12, 0.08)
-        distribution = (0.05, 0.10, 0.20, 0.30, 0.35)
-        voxel_size = 0.25
-
         analytic = volume_derivative_distance(
             self.parameters,
             0,
-            base,
-            distribution,
-            voxel_size,
+            self.base,
+            self.distribution,
+            self.voxel_size,
         )
 
         def evaluate(distance):
@@ -636,7 +736,7 @@ class TestKickbackDifferential(unittest.TestCase):
             ).kickback_probability
 
             return effective_volume(
-                base, q_k, distribution, voxel_size
+                self.base, q_k, self.distribution, self.voxel_size
             )
 
         numeric = central_difference(
@@ -646,15 +746,52 @@ class TestKickbackDifferential(unittest.TestCase):
 
         self.assertAlmostEqual(analytic, numeric, places=7)
 
-    def test_distance_derivative_is_nonpositive(self):
+    def test_volume_relay_chain_rule(self):
+        analytic = volume_derivative_relay(
+            self.parameters,
+            self.base,
+            self.distribution,
+            self.voxel_size,
+        )
+
+        def evaluate(relay):
+            updated = replace_parameter(
+                self.parameters,
+                relay_state=relay,
+            )
+
+            q_k = calculate_kickback_differential(
+                updated
+            ).kickback_probability
+
+            return effective_volume(
+                self.base, q_k, self.distribution, self.voxel_size
+            )
+
+        numeric = central_difference(
+            evaluate,
+            self.parameters.relay_state,
+        )
+
+        self.assertAlmostEqual(analytic, numeric, places=7)
+
+    def test_distance_derivative_nonpositive(self):
         result = calculate_kickback_differential(self.parameters)
 
         for derivative in result.d_qk_d_distances:
             self.assertLessEqual(derivative, 0.0)
 
-    def test_scale_derivative_is_nonnegative(self):
+    def test_scale_derivative_nonnegative(self):
         result = calculate_kickback_differential(self.parameters)
         self.assertGreaterEqual(result.d_qk_d_coupling_scale, 0.0)
+
+    def test_relay_derivative_nonnegative(self):
+        result = calculate_kickback_differential(self.parameters)
+        self.assertGreaterEqual(result.d_qk_d_relay_state, 0.0)
+
+    def test_invalid_relay_rejected(self):
+        with self.assertRaises(ValueError):
+            replace_parameter(self.parameters, relay_state=1.5).validate()
 
     def test_invalid_scale_rejected(self):
         with self.assertRaises(ValueError):
@@ -664,13 +801,9 @@ class TestKickbackDifferential(unittest.TestCase):
 
     def test_invalid_probability_rejected(self):
         with self.assertRaises(ValueError):
-            KickbackParameters(
+            replace_parameter(
+                self.parameters,
                 q_latent=1.2,
-                latent_charge=0.5,
-                gain=1.0,
-                active_probabilities=(0.5,),
-                distances=(0.2,),
-                coupling_scale=0.5,
             ).validate()
 
     def test_distribution_normalization(self):
@@ -679,17 +812,20 @@ class TestKickbackDifferential(unittest.TestCase):
 
 
 def main() -> None:
-    print("=" * 72)
-    print("BIOFIELD — AUDIT DIFFÉRENTIEL DU KICKBACK")
-    print("=" * 72)
+    print("=" * 76)
+    print("BIOFIELD — KICKBACK MÉMORIEL ET RELAIS D'ACTIVATION")
+    print("=" * 76)
 
     results = audit_reference_case()
+
+    print("\nCAS DE RÉFÉRENCE")
+    print("-" * 76)
 
     for name, value in results.items():
         print(f"{name:32s} : {value:.12e}")
 
-    print("\nLancement des tests différentiels...")
-    print("-" * 72)
+    print("\nLANCEMENT DES TESTS")
+    print("-" * 76)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestKickbackDifferential
@@ -698,7 +834,7 @@ def main() -> None:
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
 
-    print("\n" + "=" * 72)
+    print("\n" + "=" * 76)
 
     if result.wasSuccessful():
         print("AUDIT : SUCCÈS")
@@ -706,9 +842,9 @@ def main() -> None:
         print("AUDIT : ÉCHEC")
 
     print(f"Tests exécutés : {result.testsRun}")
-    print(f"Échecs : {len(result.failures)}")
-    print(f"Erreurs : {len(result.errors)}")
-    print("=" * 72)
+    print(f"Échecs         : {len(result.failures)}")
+    print(f"Erreurs        : {len(result.errors)}")
+    print("=" * 76)
 
     if not result.wasSuccessful():
         raise SystemExit(1)
