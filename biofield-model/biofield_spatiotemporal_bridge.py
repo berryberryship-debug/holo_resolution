@@ -52,7 +52,7 @@ CSV neuronal optionnel
 Colonnes requises :
     time_s, modality, feature_id, x_m, y_m, z_m, activity
 Colonne optionnelle :
-    duration_s (durée d'intégration associée à l'échantillon pour le mode time_weighted)
+    duration_s (durée d'intégration explicite, obligatoire pour le mode time_weighted)
 modalities autorisées : EEG, MEG, fMRI
 Les coordonnées doivent représenter des sources / régions / voxels dans un
 même référentiel spatial documenté, et non les positions de capteurs brutes.
@@ -62,7 +62,7 @@ CSV de champ vectoriel optionnel
 Colonnes requises :
     x, y, z            (mode statique : magnitudes uniquement)
     time_s, x, y, z    (mode temporel : dynamique, dérivées et couplage)
-Colonnes spatiales optionnelles :
+Colonnes spatiales optionnelles (les trois ensemble, avec time_s) :
     position_x_m, position_y_m, position_z_m
 Unités fournies explicitement via --field-modality : E (V/m) ou B (T).
 """
@@ -75,6 +75,7 @@ import io
 import math
 import tempfile
 import unittest
+from collections.abc import Sequence as AbcSequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -365,12 +366,26 @@ def _non_negative_finite(value: object, name: str) -> float:
 
 
 def _validate_point3(vector: Sequence[float], name: str) -> Point3:
-    if isinstance(vector, (str, bytes)) or len(vector) != 3:
-        raise ValueError(f"{name} doit contenir exactement trois valeurs finies.")
+    if not isinstance(vector, AbcSequence) or isinstance(
+        vector, (str, bytes, bytearray, memoryview)
+    ):
+        raise ValueError(
+            f"{name} doit être une séquence d'exactement trois valeurs finies."
+        )
+    try:
+        if len(vector) != 3:
+            raise ValueError(f"{name} doit contenir exactement trois valeurs finies.")
+        raw_values = (vector[0], vector[1], vector[2])
+    except ValueError:
+        raise
+    except (TypeError, IndexError) as error:
+        raise ValueError(
+            f"{name} doit être une séquence d'exactement trois valeurs finies."
+        ) from error
     return (
-        _finite_float(vector[0], f"{name}[0]"),
-        _finite_float(vector[1], f"{name}[1]"),
-        _finite_float(vector[2], f"{name}[2]"),
+        _finite_float(raw_values[0], f"{name}[0]"),
+        _finite_float(raw_values[1], f"{name}[1]"),
+        _finite_float(raw_values[2], f"{name}[2]"),
     )
 
 
@@ -619,39 +634,35 @@ def load_neural_states_csv(path: str | Path) -> tuple[NeuralStatePoint, ...]:
 def _compute_sample_weights(
     mod_points: Sequence[NeuralStatePoint], weighting_mode: str,
 ) -> list[float]:
+    if weighting_mode not in VALID_WEIGHTING_MODES:
+        raise ValueError(f"weighting_mode doit être dans {sorted(VALID_WEIGHTING_MODES)}.")
     if weighting_mode == "sum_abs":
         return [abs(p.activity) for p in mod_points]
 
-    # Mode "time_weighted" : w_i = |a_i| * dt_i.
-    # Si duration_s est fourni, on l'utilise directement ; sinon on estime dt_i
-    # à partir de l'écart temporel entre échantillons consécutifs d'un même feature_id.
-    weights = [0.0] * len(mod_points)
-    by_feature: dict[str, list[int]] = {}
-    for idx, p in enumerate(mod_points):
-        by_feature.setdefault(p.feature_id, []).append(idx)
+    # Mode "time_weighted" : w_i = |a_i| * duration_s,i.
+    # La durée doit être explicitement fournie sur chaque NeuralStatePoint :
+    # aucune estimation par écart d'horodatage ni valeur par défaut.
+    missing_duration = [
+        f"index={idx} (feature_id={p.feature_id!r}, time_s={p.time_s})"
+        for idx, p in enumerate(mod_points)
+        if p.duration_s is None
+    ]
+    if missing_duration:
+        details = ", ".join(missing_duration[:10])
+        if len(missing_duration) > 10:
+            details += f", ... (+{len(missing_duration) - 10} autre(s))"
+        raise ValueError(
+            "Le mode 'time_weighted' exige une durée explicite (duration_s) finie et "
+            "strictement positive pour chaque NeuralStatePoint ; durée manquante pour : "
+            + details
+        )
 
-    for indices in by_feature.values():
-        ordered = sorted(indices, key=lambda i: mod_points[i].time_s)
-        times = [mod_points[i].time_s for i in ordered]
-        n = len(ordered)
-        for pos, i in enumerate(ordered):
-            p = mod_points[i]
-            if p.duration_s is not None:
-                dt = p.duration_s
-            elif n == 1:
-                dt = 1.0
-            else:
-                dts = [times[k + 1] - times[k] for k in range(n - 1) if times[k + 1] > times[k]]
-                fallback_dt = dts[0] if dts else 1.0
-                if pos == 0:
-                    dt = times[1] - times[0] if times[1] > times[0] else fallback_dt
-                elif pos == n - 1:
-                    dt = times[-1] - times[-2] if times[-1] > times[-2] else fallback_dt
-                else:
-                    left = times[pos] - times[pos - 1]
-                    right = times[pos + 1] - times[pos]
-                    dt = 0.5 * (left + right) if (left + right) > 0.0 else fallback_dt
-            weights[i] = abs(p.activity) * dt
+    weights: list[float] = []
+    for idx, p in enumerate(mod_points):
+        dt = _positive_finite(
+            p.duration_s, f"duration_s[index={idx}, feature_id={p.feature_id}]"
+        )
+        weights.append(abs(p.activity) * dt)
     return weights
 
 
@@ -942,9 +953,23 @@ def audit_neural_trajectories(
 def load_field_vectors_csv(path: str | Path) -> tuple[Point3, ...] | tuple[FieldSample, ...]:
     required_base = {"x", "y", "z"}
     fieldnames, rows = _read_csv_rows(path, required_base, "de champ")
-    has_time = "time_s" in fieldnames
+    fieldnames_set = set(fieldnames)
+    has_time = "time_s" in fieldnames_set
     pos_cols = {"position_x_m", "position_y_m", "position_z_m"}
-    has_pos = pos_cols.issubset(set(fieldnames))
+    present_pos_cols = pos_cols & fieldnames_set
+    if 0 < len(present_pos_cols) < len(pos_cols):
+        missing_pos = sorted(pos_cols - present_pos_cols)
+        raise ValueError(
+            "Colonnes spatiales partielles dans le CSV de champ : colonnes manquantes : "
+            + ", ".join(missing_pos)
+        )
+    has_pos = len(present_pos_cols) == len(pos_cols)
+
+    if has_pos and not has_time:
+        raise ValueError(
+            "Les colonnes spatiales (position_x_m, position_y_m, position_z_m) "
+            "requièrent la colonne time_s pour charger des échantillons FieldSample."
+        )
 
     if has_time:
         samples: list[FieldSample] = []
@@ -954,6 +979,14 @@ def load_field_vectors_csv(path: str | Path) -> tuple[Point3, ...] | tuple[Field
             try:
                 pos: Point3 | None = None
                 if has_pos:
+                    missing_pos_vals = [
+                        col for col in sorted(pos_cols)
+                        if row.get(col) is None or row[col].strip() == ""
+                    ]
+                    if missing_pos_vals:
+                        raise ValueError(
+                            "valeurs spatiales manquantes pour " + ", ".join(missing_pos_vals)
+                        )
                     pos = (
                         float(row["position_x_m"]),
                         float(row["position_y_m"]),
@@ -1958,7 +1991,7 @@ class TestSpatialBridge(unittest.TestCase):
 
     def test_31_observed_vs_active_and_time_weighting(self):
         points = (
-            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 0.0),
+            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 0.0, duration_s=0.1),
             NeuralStatePoint(0.0, "EEG", "s2", (0.01, 0.0, 0.0), 1.0, duration_s=0.1),
             NeuralStatePoint(0.1, "EEG", "s2", (0.01, 0.0, 0.0), 1.0, duration_s=0.1),
             NeuralStatePoint(0.0, "EEG", "s3", (0.02, 0.0, 0.0), 1.0, duration_s=0.2),
@@ -1983,6 +2016,27 @@ class TestSpatialBridge(unittest.TestCase):
         f_audit = audit_field_samples(samples, "E")
         self.assertTrue(f_audit.has_spatial_positions)
         self.assertEqual(f_audit.unique_position_count, 2)
+
+    def test_32_time_weighted_requires_explicit_duration(self):
+        missing_duration = (
+            NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), 2.0, duration_s=0.25),
+            NeuralStatePoint(0.25, "EEG", "s2", (0.01, 0.0, 0.0), 1.0),
+        )
+        with self.assertRaises(ValueError) as ctx:
+            audit_neural_trajectories(missing_duration, 0.01, weighting_mode="time_weighted")
+        msg = str(ctx.exception).lower()
+        self.assertIn("explicite", msg)
+        self.assertIn("duration_s", msg)
+        self.assertIn("s2", str(ctx.exception))
+
+        explicit = (NeuralStatePoint(0.0, "EEG", "s1", (0.0, 0.0, 0.0), -2.0, duration_s=0.25),)
+        self.assertAlmostEqual(_compute_sample_weights(explicit, "time_weighted")[0], 0.5)
+        audit_tw = audit_neural_trajectories(explicit, 0.01, weighting_mode="time_weighted")
+        self.assertAlmostEqual(audit_tw.per_modality[0].l1_activity_total, 0.5)
+
+        audit_sa = audit_neural_trajectories(missing_duration, 0.01, weighting_mode="sum_abs")
+        self.assertAlmostEqual(audit_sa.per_modality[0].l1_activity_total, 3.0)
+        self.assertEqual(_compute_sample_weights(missing_duration, "sum_abs"), [2.0, 1.0])
 
 
 # ---------------------------------------------------------------------------
