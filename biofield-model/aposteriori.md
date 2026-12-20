@@ -1,5 +1,5 @@
 ## Fondements théoriques et perspective expérimentale de BIOFIELD MODEL
-
+##
 
 1. Filiation théorique : organisation holonomique et ordre impliqué
 
@@ -84,6 +84,8 @@ Et finalement trouver cette unité (volumnique) de mesure :
 
 ## le percepton ℘ ou volume opérationnel Vₚ.
 ##
+
+La définition métrologique et la calibration du percepton restent à établir.
 
 ##
 Références théoriques
