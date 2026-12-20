@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -31,12 +30,16 @@ LIMITES
 -------
 - estimateur gaussien ;
 - Shapley exact, complexité exponentielle ;
-- modèle nul circulaire soumis à une hypothèse de stationnarité
-  et d'échangeabilité des décalages ;
+- modèle nul circulaire soumis à des hypothèses spécifiques
+  sur la stationnarité et l'invariance temporelle ;
+- le lag d'autocorrélation est un diagnostic, pas une preuve
+  d'échangeabilité des décalages ;
 - les volumes physiques doivent être étalonnés dans une géométrie
   spatiale commune ;
 - les contributions informationnelles ne localisent pas, à elles
   seules, l'information dans l'espace ;
+- les statistiques du volume nul sont conditionnelles aux
+  surrogates dont le volume est estimable ;
 - les tests synthétiques ne constituent pas une validation biologique.
 """
 
@@ -976,8 +979,6 @@ def compute_effective_volume(
             "Information totale nulle : V_P n'est pas estimable."
         )
 
-    # Mise à l'échelle préalable afin de limiter les débordements
-    # pendant la normalisation des contributions.
     scaled = [
         value / maximum
         for value in contributions
@@ -1165,8 +1166,11 @@ def estimate_decorrelation_lag(
 ) -> int:
     """
     Premier lag dont l'autocorrélation absolue passe sous
-    le seuil. Indicateur diagnostique, pas temps de mélange
-    universel.
+    le seuil.
+
+    Si aucun franchissement n'est observé, retourne max_lag.
+    Cette valeur de repli est un diagnostic et ne démontre
+    ni l'indépendance ni l'échangeabilité des décalages.
     """
 
     n = len(series)
@@ -1242,14 +1246,19 @@ def empirical_upper_tail_pvalue(
     """
     Valeur p empirique unilatérale supérieure.
 
-    Correction +1 au numérateur et au dénominateur pour éviter
-    une valeur p égale à zéro.
+    Correction +1 au numérateur et au dénominateur.
+    L'interprétation inférentielle dépend de la validité
+    du mécanisme de génération de la distribution nulle.
     """
+
     if not null_values:
         raise ValueError("Distribution nulle vide.")
 
     if not math.isfinite(observed):
         raise ValueError("Valeur observée non finie.")
+
+    if not all(math.isfinite(float(value)) for value in null_values):
+        raise ValueError("Distribution nulle non finie.")
 
     count = sum(
         value >= observed
@@ -1264,12 +1273,13 @@ def empirical_two_sided_pvalue(
     null_values: Sequence[float],
 ) -> float:
     """
-    Valeur p empirique bilatérale par écart absolu à la médiane nulle.
+    Mesure empirique bilatérale par écart absolu à la médiane nulle.
 
-    La médiane est utilisée comme centre de la distribution nulle.
-    Cette définition est explicite et ne suppose pas une distribution
-    gaussienne.
+    Cette définition mesure l'extrémalité par rapport au centre
+    médian de la distribution nulle. Elle n'est pas, à elle seule,
+    une garantie de test exact de randomisation.
     """
+
     if not null_values:
         raise ValueError("Distribution nulle vide.")
 
@@ -1277,6 +1287,9 @@ def empirical_two_sided_pvalue(
 
     if not math.isfinite(observed):
         raise ValueError("Valeur observée non finie.")
+
+    if not all(math.isfinite(value) for value in ordered):
+        raise ValueError("Distribution nulle non finie.")
 
     n = len(ordered)
     middle = n // 2
@@ -1299,11 +1312,16 @@ def empirical_two_sided_pvalue(
 def _distribution_summary(
     values: Sequence[float],
 ) -> Dict[str, float]:
-    """Résumé numérique d'une distribution nulle."""
+    """Résumé numérique d'une distribution non vide et finie."""
+
     if not values:
         raise ValueError("Distribution vide.")
 
     ordered = sorted(float(value) for value in values)
+
+    if not all(math.isfinite(value) for value in ordered):
+        raise ValueError("Distribution contenant une valeur non finie.")
+
     n = len(ordered)
 
     mean = math.fsum(ordered) / n
@@ -1357,16 +1375,25 @@ def monte_carlo_surrogate_test(
     - la covariance empirique ;
     - les contributions de Shapley ;
     - l'information totale ;
-    - le volume effectif V_P.
+    - le volume effectif V_P lorsque celui-ci est estimable.
 
-    Deux distributions nulles distinctes sont construites :
-    - distribution nulle de l'information ;
-    - distribution nulle du volume effectif.
+    Les distributions nulles de l'information et du volume sont
+    traitées séparément.
 
-    Les valeurs p sont également séparées.
+    Tous les surrogates valides contribuent à la distribution nulle
+    de l'information.
 
-    La validité inférentielle dépend de la stationnarité et de
-    l'adéquation du mécanisme de décalage à H0.
+    Pour le volume :
+    - les surrogates estimables alimentent les statistiques de volume ;
+    - les surrogates non estimables sont comptés séparément ;
+    - aucune valeur artificielle n'est imputée à leur volume.
+
+    Les statistiques et valeurs p du volume sont conditionnelles
+    au sous-ensemble des surrogates dont V_P est estimable.
+
+    La validité inférentielle dépend de l'adéquation du mécanisme
+    de décalage à H0. Le lag d'autocorrélation ne prouve pas
+    l'échangeabilité des décalages.
     """
 
     T = len(target_data)
@@ -1425,8 +1452,6 @@ def monte_carlo_surrogate_test(
                 f"delta_V[{j}] doit être positif et fini."
             )
 
-    # Les capteurs occupent les indices 0 à sensor_dim - 1.
-    # La cible occupe l'indice sensor_dim.
     validate_sensor_blocks(
         sensor_blocks,
         [sensor_dim],
@@ -1508,8 +1533,11 @@ def monte_carlo_surrogate_test(
         n_surrogates,
     )
 
-    null_information = []
-    null_volume = []
+    null_information: List[float] = []
+    null_volume: List[float] = []
+
+    n_volume_estimable = 0
+    n_volume_unestimable = 0
 
     for shift in selected_shifts:
 
@@ -1529,19 +1557,53 @@ def monte_carlo_surrogate_test(
             rel_tol=rel_tol,
         )
 
-        # Même chaîne de calcul que pour l'observation :
-        # Shapley -> information totale -> volume effectif.
         phi_null = allocator_null.compute_shapley_values()
 
         information_null = math.fsum(phi_null)
 
-        volume_null, _, _ = compute_effective_volume(
-            phi_null,
-            delta_V,
+        if not math.isfinite(information_null):
+            raise ShapleyComputationError(
+                "Information nulle non finie."
+            )
+
+        # Tous les surrogates contribuent à la distribution
+        # nulle de l'information.
+        null_information.append(information_null)
+
+        # Un volume nul n'est calculé que si l'information
+        # totale permet sa normalisation.
+        try:
+            volume_null, _, _ = compute_effective_volume(
+                phi_null,
+                delta_V,
+            )
+
+        except InformationVolumeNotEstimableError:
+            n_volume_unestimable += 1
+
+        else:
+            null_volume.append(volume_null)
+            n_volume_estimable += 1
+
+    # --------------------------------------------------------
+    # CONTRÔLE DES EFFECTIFS
+    # --------------------------------------------------------
+
+    if len(null_information) != n_surrogates:
+        raise RuntimeError(
+            "La distribution nulle de l'information "
+            "ne contient pas tous les surrogates."
         )
 
-        null_information.append(information_null)
-        null_volume.append(volume_null)
+    if n_volume_estimable + n_volume_unestimable != n_surrogates:
+        raise RuntimeError(
+            "Incohérence dans le décompte des volumes nuls."
+        )
+
+    if len(null_volume) != n_volume_estimable:
+        raise RuntimeError(
+            "Incohérence dans la distribution des volumes estimables."
+        )
 
     # --------------------------------------------------------
     # STATISTIQUES DE L'INFORMATION
@@ -1565,38 +1627,51 @@ def monte_carlo_surrogate_test(
     # STATISTIQUES DU VOLUME EFFECTIF
     # --------------------------------------------------------
 
-    volume_summary = _distribution_summary(
-        null_volume
-    )
+    if n_volume_estimable > 0:
 
-    p_volume_upper = empirical_upper_tail_pvalue(
-        volume_observed,
-        null_volume,
-    )
+        volume_summary = _distribution_summary(
+            null_volume
+        )
 
-    p_volume_two_sided = empirical_two_sided_pvalue(
-        volume_observed,
-        null_volume,
-    )
+        p_volume_upper = empirical_upper_tail_pvalue(
+            volume_observed,
+            null_volume,
+        )
 
-    return {
+        p_volume_two_sided = empirical_two_sided_pvalue(
+            volume_observed,
+            null_volume,
+        )
+
+        volume_status = (
+            "conditional_on_estimable_surrogates"
+            if n_volume_unestimable > 0
+            else "all_surrogates_estimable"
+        )
+
+    else:
+
+        volume_summary = None
+        p_volume_upper = None
+        p_volume_two_sided = None
+
+        volume_status = "no_estimable_null_volume"
+
+    # --------------------------------------------------------
+    # RÉSULTATS
+    # --------------------------------------------------------
+
+    results: Dict[str, Any] = {
         # Observations
         "I_observed": information_observed,
         "V_P_observed": volume_observed,
 
-        # Information nulle
+        # Information nulle : tous les surrogates
         "I_null_mean": information_summary["mean"],
         "I_null_median": information_summary["median"],
         "I_null_std": information_summary["std"],
         "I_null_min": information_summary["min"],
         "I_null_max": information_summary["max"],
-
-        # Volume nul
-        "V_P_null_mean": volume_summary["mean"],
-        "V_P_null_median": volume_summary["median"],
-        "V_P_null_std": volume_summary["std"],
-        "V_P_null_min": volume_summary["min"],
-        "V_P_null_max": volume_summary["max"],
 
         # Valeurs p de l'information
         "p_information_upper": p_information_upper,
@@ -1609,20 +1684,72 @@ def monte_carlo_surrogate_test(
         # Compatibilité avec l'ancien nom
         "p_value": p_information_upper,
 
-        # Décisions statistiques distinctes
+        # Décision sur l'information
         "h0_information_rejected": (
             p_information_upper < alpha
         ),
+
+        # Décision sur le volume :
+        # None signifie que la distribution nulle de volume
+        # n'a pas permis de calculer une décision.
         "h0_volume_rejected": (
             p_volume_two_sided < alpha
+            if p_volume_two_sided is not None
+            else None
         ),
 
+        # Effectifs du volume nul
+        "V_P_null_estimable_count": n_volume_estimable,
+        "V_P_null_unestimable_count": n_volume_unestimable,
+        "V_P_null_status": volume_status,
+
+        # Nombre de volumes effectivement utilisés
+        "n_volume_null": len(null_volume),
+
+        # Résumé conditionnel du volume nul
+        "V_P_null_mean": (
+            volume_summary["mean"]
+            if volume_summary is not None
+            else None
+        ),
+        "V_P_null_median": (
+            volume_summary["median"]
+            if volume_summary is not None
+            else None
+        ),
+        "V_P_null_std": (
+            volume_summary["std"]
+            if volume_summary is not None
+            else None
+        ),
+        "V_P_null_min": (
+            volume_summary["min"]
+            if volume_summary is not None
+            else None
+        ),
+        "V_P_null_max": (
+            volume_summary["max"]
+            if volume_summary is not None
+            else None
+        ),
+
+        # Paramètres et diagnostics
         "alpha": alpha,
         "n_surrogates": n_surrogates,
         "min_shift": min_shift,
         "estimated_decorrelation_lag": estimated_lag,
         "selected_shifts": tuple(selected_shifts),
+
+        # Métadonnées méthodologiques
+        "volume_statistics_conditional": (
+            n_volume_unestimable > 0
+        ),
+        "volume_pvalue_available": (
+            p_volume_two_sided is not None
+        ),
     }
+
+    return results
 
 
 # ============================================================
@@ -1806,7 +1933,6 @@ def run_audit() -> None:
 
     assert negative_rejected
 
-    # Vérification complémentaire : information nulle.
     zero_information_rejected = False
 
     try:
@@ -1884,24 +2010,48 @@ def run_audit() -> None:
     )
 
     print(
-        f"  Volume nul moyen : "
-        f"{results['V_P_null_mean']:.6f} unités"
+        f"  Volumes nuls estimables : "
+        f"{results['V_P_null_estimable_count']}"
     )
 
     print(
-        f"  Volume nul médian : "
-        f"{results['V_P_null_median']:.6f} unités"
+        f"  Volumes nuls non estimables : "
+        f"{results['V_P_null_unestimable_count']}"
     )
 
     print(
-        f"  p volume (supérieure) : "
-        f"{results['p_volume_upper']:.6f}"
+        f"  Statut du volume nul : "
+        f"{results['V_P_null_status']}"
     )
 
-    print(
-        f"  p volume (bilatérale) : "
-        f"{results['p_volume_two_sided']:.6f}"
-    )
+    if results["V_P_null_mean"] is not None:
+
+        print(
+            f"  Volume nul moyen : "
+            f"{results['V_P_null_mean']:.6f} unités"
+        )
+
+        print(
+            f"  Volume nul médian : "
+            f"{results['V_P_null_median']:.6f} unités"
+        )
+
+        print(
+            f"  p volume (supérieure) : "
+            f"{results['p_volume_upper']:.6f}"
+        )
+
+        print(
+            f"  p volume (bilatérale) : "
+            f"{results['p_volume_two_sided']:.6f}"
+        )
+
+    else:
+
+        print(
+            "  Volume nul : aucune statistique calculable "
+            "(aucun surrogate estimable)."
+        )
 
     print(
         f"  Lag diagnostique : "
@@ -1922,14 +2072,42 @@ def run_audit() -> None:
 
     assert 0.0 <= results["p_information_upper"] <= 1.0
     assert 0.0 <= results["p_information_two_sided"] <= 1.0
-    assert 0.0 <= results["p_volume_upper"] <= 1.0
-    assert 0.0 <= results["p_volume_two_sided"] <= 1.0
+
+    if results["p_volume_upper"] is not None:
+        assert 0.0 <= results["p_volume_upper"] <= 1.0
+
+    if results["p_volume_two_sided"] is not None:
+        assert 0.0 <= results["p_volume_two_sided"] <= 1.0
 
     assert len(results["selected_shifts"]) == 200
 
+    assert (
+        results["V_P_null_estimable_count"]
+        + results["V_P_null_unestimable_count"]
+        == results["n_surrogates"]
+    )
+
+    assert (
+        results["n_volume_null"]
+        == results["V_P_null_estimable_count"]
+    )
+
+    assert (
+        results["volume_pvalue_available"]
+        == (results["V_P_null_estimable_count"] > 0)
+    )
+
     print(
-        "  OK — Deux distributions nulles distinctes "
-        "et deux évaluations statistiques."
+        "  OK — Distribution d'information complète."
+    )
+
+    print(
+        "  OK — Distribution de volume limitée "
+        "aux surrogates estimables."
+    )
+
+    print(
+        "  OK — Aucun volume non estimable remplacé par zéro."
     )
 
     # --------------------------------------------------------
@@ -1939,8 +2117,12 @@ def run_audit() -> None:
     print("\n" + "=" * 72)
     print("BILAN : LES 7 CONTRÔLES INTÉGRÉS SONT PASSÉS.")
     print(
-        "Le contrôle 7 évalue maintenant séparément "
-        "l'information et le volume effectif."
+        "Le contrôle 7 distingue les distributions nulles "
+        "de l'information et du volume."
+    )
+    print(
+        "Les statistiques du volume sont conditionnelles "
+        "aux surrogates estimables."
     )
     print(
         "Les tests valident les propriétés numériques "
