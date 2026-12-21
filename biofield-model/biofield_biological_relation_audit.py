@@ -3,7 +3,7 @@
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL
-AUDIT DE RELATION BIOLOGIQUE — VERSION 3
+AUDIT DE RELATION BIOLOGIQUE — VERSION 3.1
 
 Auteur : Xioranne Lessard
 Laboratoire : Axiomes Base Labs
@@ -31,21 +31,29 @@ Diversité effective :
 Force totale du couplage :
     Phi = sum(phi_k)
 
-D_eff mesure la répartition relative des contributions.
-Phi mesure leur amplitude totale.
+ANALYSE TEMPORELLE
+------------------
+L'analyse retardée recherche le meilleur décalage
+de chaque modalité par rapport à la référence NN.
 
-Un D_eff élevé ne signifie donc pas nécessairement
-que le couplage physiologique est fort.
+Elle calcule :
+    - les contributions au meilleur décalage ;
+    - Phi retardé ;
+    - les décalages optimaux ;
+    - une valeur p par substituts circulaires ;
+    - D_eff retardée si le seuil statistique est satisfait.
 
 LIMITES
 -------
 - Le module ne détecte pas les ondes R dans l'ECG brut.
 - Il reçoit des temps d'ondes R déjà détectés et contrôlés.
 - Il ne diagnostique pas les arythmies.
-- Il ne sépare pas automatiquement l'EDA tonique et phasique :
-  ces deux séries doivent être fournies séparément.
+- Il ne sépare pas automatiquement l'EDA tonique et phasique.
 - L'interpolation ne recrée pas la physiologie manquante.
 - Les données synthétiques ne valident aucune hypothèse biologique.
+- Les substituts circulaires ne garantissent pas une calibration
+  statistique correcte en présence d'autocorrélation ou de
+  non-stationnarité.
 - Une validation biologique ne constitue pas une validation clinique.
 
 Dépendances : bibliothèque standard Python uniquement.
@@ -65,7 +73,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 # PARAMÈTRES
 # ===========================================================================
 
-VERSION = "3.0"
+VERSION = "3.1"
 
 EPSILON = 1e-12
 
@@ -76,6 +84,10 @@ DEFAULT_MAX_GAP_SECONDS = 2.0
 DEFAULT_PERMUTATIONS = 999
 DEFAULT_BOOTSTRAPS = 1000
 DEFAULT_SEED = 20261220
+
+DEFAULT_MAX_LAG = 20
+DEFAULT_LAG_ALPHA = 0.05
+DEFAULT_LAG_NULL_MAX = 199
 
 VALID_BEAT_LABELS = {
     "normal",
@@ -105,9 +117,7 @@ class ZeroVarianceError(BiologicalRelationError):
 
     def __init__(self, variable: str):
         self.variable = variable
-        super().__init__(
-            f"Variance nulle pour {variable}."
-        )
+        super().__init__(f"Variance nulle pour {variable}.")
 
 
 class NonEstimableError(BiologicalRelationError):
@@ -128,21 +138,25 @@ def validate_vector(
     minimum_length: int = 2,
 ) -> List[float]:
 
-    if len(values) < minimum_length:
+    try:
+        if len(values) < minimum_length:
+            raise InvalidSignalError(
+                f"{name}: au moins {minimum_length} valeurs requises."
+            )
+    except TypeError as exc:
         raise InvalidSignalError(
-            f"{name}: au moins {minimum_length} valeurs requises."
-        )
+            f"{name}: séquence invalide."
+        ) from exc
 
     result = []
 
     for index, value in enumerate(values):
-
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidSignalError(
                 f"{name}[{index}] n'est pas numérique."
-            )
+            ) from exc
 
         if not math.isfinite(number):
             raise InvalidSignalError(
@@ -168,6 +182,26 @@ def validate_times(
             )
 
     return values
+
+
+def validate_positive_number(
+    value: float,
+    name: str,
+) -> float:
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidSignalError(
+            f"{name} doit être numérique."
+        ) from exc
+
+    if not math.isfinite(number) or number <= 0:
+        raise InvalidSignalError(
+            f"{name} doit être fini et positif."
+        )
+
+    return number
 
 
 # ===========================================================================
@@ -239,7 +273,9 @@ def pearson_correlation(
         a * b for a, b in zip(dx, dy)
     )
 
-    return numerator / math.sqrt(sx * sy)
+    correlation = numerator / math.sqrt(sx * sy)
+
+    return max(-1.0, min(1.0, correlation))
 
 
 # ===========================================================================
@@ -265,12 +301,7 @@ def build_nn_series(
     Construit les intervalles NN à partir de temps d'ondes R.
 
     Les étiquettes portent sur les intervalles successifs.
-
     Seuls les intervalles étiquetés 'normal' sont conservés.
-    Les battements ectopiques, arythmies, erreurs et incertitudes
-    ne sont pas automatiquement corrigés.
-
-    Cette fonction ne détecte pas les ondes R.
     """
 
     r_times = validate_times(
@@ -323,7 +354,6 @@ def build_nn_series(
         rr_values,
         rr_labels,
     ):
-
         if label == "normal":
             valid_times.append(time_value)
             valid_values.append(rr)
@@ -361,7 +391,6 @@ def interpolate_linear(
 
     times = validate_times(source_times, "source_times")
     values = validate_vector(source_values, "source_values")
-
     targets = validate_vector(target_times, "target_times")
 
     if len(times) != len(values):
@@ -369,10 +398,10 @@ def interpolate_linear(
             "Temps et valeurs incompatibles."
         )
 
-    if max_gap_seconds <= 0:
-        raise InvalidSignalError(
-            "max_gap_seconds doit être positif."
-        )
+    max_gap_seconds = validate_positive_number(
+        max_gap_seconds,
+        "max_gap_seconds",
+    )
 
     if len(times) < 2:
         raise InsufficientDataError(
@@ -425,14 +454,19 @@ def make_regular_grid(
     sampling_hz: float = DEFAULT_GRID_HZ,
 ) -> List[float]:
 
+    sampling_hz = validate_positive_number(
+        sampling_hz,
+        "sampling_hz",
+    )
+
+    if not math.isfinite(start) or not math.isfinite(end):
+        raise InvalidSignalError(
+            "Bornes temporelles non finies."
+        )
+
     if end <= start:
         raise InvalidSignalError(
             "Intervalle temporel invalide."
-        )
-
-    if sampling_hz <= 0:
-        raise InvalidSignalError(
-            "Fréquence d'échantillonnage invalide."
         )
 
     step = 1.0 / sampling_hz
@@ -476,11 +510,7 @@ def synchronize_physiology(
     """
     Synchronise les séries sur une grille temporelle commune.
 
-    Les séries respiration et EDA doivent être prétraitées,
-    calibrées et exprimées dans leurs unités documentées.
-
-    La séparation tonique/phasique EDA est une entrée requise,
-    pas une opération effectuée par ce module.
+    La séparation tonique/phasique EDA est une entrée requise.
     """
 
     rt = validate_times(
@@ -518,6 +548,16 @@ def synchronize_physiology(
             "Temps et séries EDA incompatibles."
         )
 
+    sampling_hz = validate_positive_number(
+        sampling_hz,
+        "sampling_hz",
+    )
+
+    max_gap_seconds = validate_positive_number(
+        max_gap_seconds,
+        "max_gap_seconds",
+    )
+
     start = max(
         nn.times[0],
         rt[0],
@@ -535,6 +575,11 @@ def synchronize_physiology(
         end,
         sampling_hz,
     )
+
+    if len(grid) < 3:
+        raise InsufficientDataError(
+            "Grille commune trop courte."
+        )
 
     nn_values = interpolate_linear(
         nn.times,
@@ -576,7 +621,7 @@ def synchronize_physiology(
 
 
 # ===========================================================================
-# INDICE DE COUPLAGE
+# INDICE DE COUPLAGE INSTANTANÉ
 # ===========================================================================
 
 @dataclass(frozen=True)
@@ -596,6 +641,11 @@ def compute_coupling(
     reference: Sequence[float],
     signal_names: Sequence[str],
 ) -> CouplingResult:
+
+    if not signals:
+        raise InvalidSignalError(
+            "Au moins un signal est requis."
+        )
 
     if len(signals) != len(signal_names):
         raise InvalidSignalError(
@@ -678,10 +728,10 @@ def analyze_synchronized_windows(
     window_seconds: float = DEFAULT_WINDOW_SECONDS,
 ) -> List[WindowResult]:
 
-    if window_seconds <= 0:
-        raise InvalidSignalError(
-            "window_seconds doit être positif."
-        )
+    window_seconds = validate_positive_number(
+        window_seconds,
+        "window_seconds",
+    )
 
     samples_per_window = int(
         round(window_seconds * data.sampling_hz)
@@ -722,11 +772,7 @@ def analyze_synchronized_windows(
         try:
 
             coupling = compute_coupling(
-                [
-                    respiration,
-                    tonic,
-                    phasic,
-                ],
+                [respiration, tonic, phasic],
                 nn,
                 [
                     "respiration",
@@ -748,7 +794,7 @@ def analyze_synchronized_windows(
                 )
             )
 
-        except ZeroVarianceError as exc:
+        except (ZeroVarianceError, NonEstimableError) as exc:
 
             results.append(
                 WindowResult(
@@ -804,27 +850,37 @@ def circular_shift_test(
     seed: int = DEFAULT_SEED,
 ) -> Dict[str, float]:
 
-    if len(x) != len(y) or len(x) < 4:
+    x_values = validate_vector(x, "x", 4)
+    y_values = validate_vector(y, "y", 4)
+
+    if len(x_values) != len(y_values):
         raise InsufficientDataError(
             "Vecteurs incompatibles ou trop courts."
         )
 
-    if permutations < 1:
+    if not isinstance(permutations, int) or permutations < 1:
         raise InvalidSignalError(
             "Nombre de permutations invalide."
         )
 
-    if min_shift < 1 or min_shift >= len(y):
+    if (
+        not isinstance(min_shift, int)
+        or min_shift < 1
+        or min_shift >= len(y_values)
+    ):
         raise InvalidSignalError(
             "min_shift invalide."
         )
 
-    observed = pearson_correlation(x, y)
+    observed = pearson_correlation(
+        x_values,
+        y_values,
+    )
 
     rng = random.Random(seed)
 
     shifts = list(
-        range(min_shift, len(y) - min_shift + 1)
+        range(min_shift, len(y_values) - min_shift + 1)
     )
 
     if not shifts:
@@ -837,13 +893,13 @@ def circular_shift_test(
     for _ in range(permutations):
 
         shifted = circular_shift(
-            y,
+            y_values,
             rng.choice(shifts),
         )
 
         try:
             null_values.append(
-                pearson_correlation(x, shifted)
+                pearson_correlation(x_values, shifted)
             )
         except ZeroVarianceError:
             continue
@@ -873,6 +929,263 @@ def circular_shift_test(
 
 
 # ===========================================================================
+# ANALYSE DU COUPLAGE RETARDÉ — NOUVELLE FONCTION
+# ===========================================================================
+
+def analyze_lagged_coupling(
+    signals: Sequence[Sequence[float]],
+    reference: Sequence[float],
+    max_lag: int = DEFAULT_MAX_LAG,
+    alpha: float = DEFAULT_LAG_ALPHA,
+) -> Dict[str, object]:
+    """
+    Recherche le meilleur décalage de chaque signal par rapport
+    à une référence, puis compare Phi observé à des substituts
+    circulaires de la référence.
+
+    Convention de décalage :
+        lag > 0 :
+            le signal est lu plus loin dans le temps que la référence.
+
+        lag < 0 :
+            le signal est lu plus tôt que la référence.
+
+    Calcul :
+        phi_k = max_lag r_k(lag)^2
+        Phi = sum(phi_k)
+        p_k = phi_k / Phi
+        D_eff = 1 / sum(p_k^2)
+
+    D_eff est retourné uniquement lorsque p_value <= alpha.
+
+    La valeur p est une estimation Monte-Carlo fondée sur les
+    substituts circulaires admissibles. Elle ne garantit pas une
+    calibration correcte pour des signaux non stationnaires ou
+    présentant une autocorrélation importante.
+
+    max_lag est exprimé en échantillons.
+    """
+
+    if (
+        not isinstance(max_lag, int)
+        or isinstance(max_lag, bool)
+        or max_lag < 0
+    ):
+        raise InvalidSignalError(
+            "max_lag doit être un entier positif ou nul."
+        )
+
+    try:
+        alpha = float(alpha)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidSignalError(
+            "alpha doit être numérique."
+        ) from exc
+
+    if not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
+        raise InvalidSignalError(
+            "alpha doit être strictement compris entre 0 et 1."
+        )
+
+    ref = validate_vector(
+        reference,
+        "reference",
+        minimum_length=3,
+    )
+
+    n = len(ref)
+    L = max_lag
+
+    if not signals:
+        raise InvalidSignalError(
+            "Au moins un signal est requis."
+        )
+
+    validated_signals = [
+        validate_vector(
+            signal,
+            f"signal_{index}",
+            minimum_length=3,
+        )
+        for index, signal in enumerate(signals)
+    ]
+
+    if any(
+        len(signal) != n
+        for signal in validated_signals
+    ):
+        raise InvalidSignalError(
+            "Longueurs incompatibles."
+        )
+
+    if n < max(1200, 29 * (2 * L + 1)):
+        raise InvalidSignalError(
+            "Série trop courte pour ce test."
+        )
+
+    # Les décalages n'utilisent pas les zones de bord.
+    # La référence observée et les substituts sont évalués
+    # sur une longueur commune.
+
+    shifts = list(
+        range(2 * L + 1, n - 2 * L)
+    )
+
+    if not shifts:
+        raise InsufficientDataError(
+            "Aucun substitut circulaire admissible."
+        )
+
+    # Limitation du nombre de substituts à 199 au maximum.
+    stride = max(
+        1,
+        (len(shifts) + DEFAULT_LAG_NULL_MAX - 1)
+        // DEFAULT_LAG_NULL_MAX,
+    )
+
+    shifts = shifts[::stride]
+
+    def best(
+        signal: Sequence[float],
+        ref_values: Sequence[float],
+    ) -> Tuple[float, int]:
+
+        core = ref_values[L:n - L]
+        found = None
+
+        # En cas d'égalité, le décalage de plus petite
+        # amplitude est privilégié.
+        for lag in sorted(
+            range(-L, L + 1),
+            key=lambda value: (abs(value), value),
+        ):
+
+            segment = signal[
+                L + lag:n - L + lag
+            ]
+
+            try:
+                correlation = pearson_correlation(
+                    segment,
+                    core,
+                )
+            except ZeroVarianceError:
+                continue
+
+            contribution = correlation * correlation
+
+            if (
+                found is None
+                or contribution > found[0] + 1e-9
+            ):
+                found = (contribution, lag)
+
+        if found is None:
+            raise NonEstimableError(
+                "Aucun décalage estimable."
+            )
+
+        return found
+
+    # Contributions observées.
+    observed = [
+        best(signal, ref)
+        for signal in validated_signals
+    ]
+
+    phi = math.fsum(
+        contribution
+        for contribution, _ in observed
+    )
+
+    # Distribution nulle par substituts circulaires.
+    null = []
+
+    for shift in shifts:
+
+        shifted_reference = circular_shift(
+            ref,
+            shift,
+        )
+
+        try:
+            null_value = math.fsum(
+                best(signal, shifted_reference)[0]
+                for signal in validated_signals
+            )
+        except NonEstimableError:
+            continue
+
+        null.append(null_value)
+
+    if not null:
+        raise NonEstimableError(
+            "Aucun substitut circulaire estimable."
+        )
+
+    # Correction +1 pour l'estimation Monte-Carlo.
+    extreme = sum(
+        value >= phi - 1e-12
+        for value in null
+    )
+
+    p_value = (
+        1 + extreme
+    ) / (
+        1 + len(null)
+    )
+
+    contributions = [
+        contribution
+        for contribution, _ in observed
+    ]
+
+    lags = [
+        lag
+        for _, lag in observed
+    ]
+
+    probabilities = []
+    d_eff = None
+
+    if phi > EPSILON:
+        probabilities = [
+            contribution / phi
+            for contribution in contributions
+        ]
+
+        if p_value <= alpha:
+            denominator = math.fsum(
+                probability * probability
+                for probability in probabilities
+            )
+
+            if denominator > EPSILON:
+                d_eff = 1.0 / denominator
+
+    return {
+        "phi": phi,
+        "p_value": p_value,
+        "d_eff": d_eff,
+        "lags": lags,
+        "contributions": contributions,
+        "probabilities": probabilities,
+        "null_count": len(null),
+        "null_mean": mean(null),
+        "null_max": max(null),
+        "alpha": alpha,
+        "max_lag": L,
+        "estimable": True,
+        "significant": p_value <= alpha,
+        "inference_status": (
+            "exploratory_threshold_met"
+            if p_value <= alpha
+            else "threshold_not_met"
+        ),
+    }
+
+
+# ===========================================================================
 # BOOTSTRAP PAR BLOCS
 # ===========================================================================
 
@@ -888,21 +1201,30 @@ def block_bootstrap_correlation_interval(
     Bootstrap circulaire par blocs de fenêtres.
 
     Cette méthode préserve une partie de la dépendance locale.
-    Elle ne remplace pas un bootstrap hiérarchique par participant
-    lorsque plusieurs participants sont disponibles.
+    Elle ne remplace pas un bootstrap hiérarchique par participant.
     """
 
-    if len(x) != len(y) or len(x) < 6:
-        raise InsufficientDataError(
-            "Données insuffisantes pour le bootstrap par blocs."
+    x_values = validate_vector(x, "x", 6)
+    y_values = validate_vector(y, "y", 6)
+
+    if len(x_values) != len(y_values):
+        raise InvalidSignalError(
+            "Vecteurs incompatibles."
         )
 
-    if block_size < 1 or block_size > len(x):
+    if (
+        not isinstance(block_size, int)
+        or block_size < 1
+        or block_size > len(x_values)
+    ):
         raise InvalidSignalError(
             "Taille de bloc invalide."
         )
 
-    if bootstraps < 1:
+    if (
+        not isinstance(bootstraps, int)
+        or bootstraps < 1
+    ):
         raise InvalidSignalError(
             "Nombre de réplications invalide."
         )
@@ -913,7 +1235,7 @@ def block_bootstrap_correlation_interval(
         )
 
     rng = random.Random(seed)
-    n = len(x)
+    n = len(x_values)
 
     correlations = []
 
@@ -930,8 +1252,8 @@ def block_bootstrap_correlation_interval(
 
                 index = (start + offset) % n
 
-                sample_x.append(x[index])
-                sample_y.append(y[index])
+                sample_x.append(x_values[index])
+                sample_y.append(y_values[index])
 
                 if len(sample_x) >= n:
                     break
@@ -953,15 +1275,14 @@ def block_bootstrap_correlation_interval(
 
     correlations.sort()
 
-    alpha = 1.0 - confidence
+    tail = (1.0 - confidence) / 2.0
 
     lower_index = int(
-        (alpha / 2.0) * (len(correlations) - 1)
+        tail * (len(correlations) - 1)
     )
 
     upper_index = int(
-        (1.0 - alpha / 2.0)
-        * (len(correlations) - 1)
+        (1.0 - tail) * (len(correlations) - 1)
     )
 
     return (
@@ -985,7 +1306,7 @@ def validate_biological_claim(
     """
     Porte de validation conservatrice.
 
-    Les booléens doivent être documentés par des preuves externes.
+    Les critères doivent être documentés par des preuves externes.
     Le programme ne les déduit pas des seules corrélations.
 
     Le statut final n'est pas une validation clinique.
@@ -1095,9 +1416,10 @@ def validate_metadata(
         metadata.eda_sampling_hz,
     )
 
-    if any(value <= 0 for value in frequencies):
-        raise InvalidSignalError(
-            "Fréquence d'acquisition invalide."
+    for value in frequencies:
+        validate_positive_number(
+            value,
+            "sampling_frequency",
         )
 
 
@@ -1168,6 +1490,14 @@ def generate_synthetic_data(
     seed: int = DEFAULT_SEED,
 ) -> Tuple[List[List[float]], List[float]]:
 
+    if (
+        not isinstance(sample_count, int)
+        or sample_count < 3
+    ):
+        raise InvalidSignalError(
+            "sample_count doit être un entier supérieur ou égal à 3."
+        )
+
     rng = random.Random(seed)
 
     reference = []
@@ -1211,14 +1541,22 @@ def run_synthetic_demo() -> Dict[str, object]:
     diversity = []
     coupling = []
 
-    for start in range(0, len(reference) - 100 + 1, 100):
+    for start in range(
+        0,
+        len(reference) - 100 + 1,
+        100,
+    ):
 
         end = start + 100
 
         result = compute_coupling(
             [signal[start:end] for signal in signals],
             reference[start:end],
-            ["synthetic_0", "synthetic_1", "synthetic_2"],
+            [
+                "synthetic_0",
+                "synthetic_1",
+                "synthetic_2",
+            ],
         )
 
         if result.estimable:
@@ -1227,7 +1565,7 @@ def run_synthetic_demo() -> Dict[str, object]:
 
     print("=" * 72)
     print("BIOFIELD MODEL")
-    print("AUDIT DE RELATION BIOLOGIQUE — VERSION 3")
+    print("AUDIT DE RELATION BIOLOGIQUE — VERSION", VERSION)
     print("=" * 72)
 
     print("data_type : synthetic")
@@ -1560,6 +1898,175 @@ class TestBiologicalRelationV3(unittest.TestCase):
 
         with self.assertRaises(InvalidSignalError):
             validate_metadata(metadata)
+
+    # ------------------------------------------------------------------
+    # TESTS DU COUPLAGE RETARDÉ
+    # ------------------------------------------------------------------
+
+    def test_25_lagged_coupling_output(self):
+
+        rng = random.Random(42)
+        n = 1200
+
+        reference = [
+            math.sin(2.0 * math.pi * i / 80.0)
+            + 0.3 * math.sin(2.0 * math.pi * i / 17.0)
+            + rng.gauss(0.0, 0.1)
+            for i in range(n)
+        ]
+
+        signals = [
+            reference[3:] + reference[:3],
+            reference[7:] + reference[:7],
+            [
+                rng.gauss(0.0, 1.0)
+                for _ in range(n)
+            ],
+        ]
+
+        result = analyze_lagged_coupling(
+            signals,
+            reference,
+            max_lag=10,
+            alpha=0.05,
+        )
+
+        self.assertIn("phi", result)
+        self.assertIn("p_value", result)
+        self.assertIn("d_eff", result)
+        self.assertEqual(len(result["lags"]), 3)
+        self.assertEqual(len(result["contributions"]), 3)
+        self.assertEqual(len(result["probabilities"]), 3)
+
+        self.assertGreaterEqual(result["p_value"], 0.0)
+        self.assertLessEqual(result["p_value"], 1.0)
+
+        self.assertGreaterEqual(result["phi"], 0.0)
+        self.assertGreater(result["null_count"], 0)
+
+    def test_26_lagged_coupling_invalid_alpha(self):
+
+        signal = [float(i) for i in range(1200)]
+
+        with self.assertRaises(InvalidSignalError):
+            analyze_lagged_coupling(
+                [signal],
+                signal,
+                alpha=1.5,
+            )
+
+    def test_27_lagged_coupling_incompatible_lengths(self):
+
+        with self.assertRaises(InvalidSignalError):
+            analyze_lagged_coupling(
+                [[float(i) for i in range(1200)]],
+                [float(i) for i in range(1199)],
+            )
+
+    def test_28_lagged_coupling_short_series(self):
+
+        signal = [float(i) for i in range(100)]
+
+        with self.assertRaises(InvalidSignalError):
+            analyze_lagged_coupling(
+                [signal],
+                signal,
+                max_lag=5,
+            )
+
+    def test_29_lagged_coupling_invalid_lag(self):
+
+        signal = [float(i) for i in range(1200)]
+
+        with self.assertRaises(InvalidSignalError):
+            analyze_lagged_coupling(
+                [signal],
+                signal,
+                max_lag=-1,
+            )
+
+    def test_30_lagged_coupling_zero_variance(self):
+
+        reference = [
+            math.sin(2.0 * math.pi * i / 40.0)
+            for i in range(1200)
+        ]
+
+        constant = [1.0] * 1200
+
+        with self.assertRaises(NonEstimableError):
+            analyze_lagged_coupling(
+                [constant],
+                reference,
+                max_lag=5,
+            )
+
+    def test_31_lagged_coupling_diversity_bounds(self):
+
+        rng = random.Random(123)
+        n = 1200
+
+        reference = [
+            math.sin(2.0 * math.pi * i / 70.0)
+            + rng.gauss(0.0, 0.1)
+            for i in range(n)
+        ]
+
+        signals = [
+            [
+                reference[(i + 2) % n]
+                + rng.gauss(0.0, 0.15)
+                for i in range(n)
+            ],
+            [
+                reference[(i + 5) % n]
+                + rng.gauss(0.0, 0.15)
+                for i in range(n)
+            ],
+        ]
+
+        result = analyze_lagged_coupling(
+            signals,
+            reference,
+            max_lag=8,
+            alpha=0.05,
+        )
+
+        if result["d_eff"] is not None:
+            self.assertGreaterEqual(
+                result["d_eff"],
+                1.0,
+            )
+
+            self.assertLessEqual(
+                result["d_eff"],
+                2.0 + EPSILON,
+            )
+
+    def test_32_lagged_coupling_zero_lag_allowed(self):
+
+        rng = random.Random(321)
+
+        reference = [
+            math.sin(2.0 * math.pi * i / 60.0)
+            + rng.gauss(0.0, 0.1)
+            for i in range(1200)
+        ]
+
+        signal = [
+            value + rng.gauss(0.0, 0.05)
+            for value in reference
+        ]
+
+        result = analyze_lagged_coupling(
+            [signal],
+            reference,
+            max_lag=0,
+            alpha=0.05,
+        )
+
+        self.assertEqual(result["max_lag"], 0)
+        self.assertEqual(result["lags"], [0])
 
 
 # ===========================================================================
