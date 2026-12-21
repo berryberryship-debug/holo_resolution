@@ -4,7 +4,7 @@
 BIOFIELD MODEL — Holonymic Contraction, Energy Audit & Associative Reactivation
 Author: Xioranne Lessard
 Laboratory: Axiomes Base Labs
-Version: Unified Engine v2.1 (Associative Layer Extension — Audited Corrections)
+Version: Unified Engine v2.1 (Robust Audited Edition)
 
 Architecture (4 layers)
 -----------------------
@@ -14,7 +14,7 @@ Layer 2 — Energy and depth:
     Formation energy, latent availability, and reactivation cost.
 Layer 3 — Associative reactivation:
     Sensory/contextual cues, directed weighted associations, voluntary retrieval,
-    and synchronous dynamic activation.
+    and synchronous dynamic activation with sustained forcing.
 Layer 4 — Manifestation:
     Thresholded logical manifestation indicator M_i, strictly distinct from
     latent availability A_i and continuous activation a_i.
@@ -34,7 +34,7 @@ Synthetic mathematical and algorithmic framework auditing:
    - Distinction between latent availability A_i, dynamic activation a_i,
      and thresholded logical manifestation M_i;
    - Directed weighted synchronous propagation across associative traces;
-   - Multi-cue and voluntary retrieval summation;
+   - Multi-cue and voluntary retrieval summation (sustained forcing per step);
    - Sub-threshold latent preservation without conscious emergence.
 
 Illustrative Synthetic Scenario
@@ -74,6 +74,7 @@ from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 _EPS: float = 1e-12
 _FLOAT_TOL: float = 1e-14
+_TAYLOR_TOL: float = 1e-7
 _SAFE_MAX_EXP: float = 709.0  # IEEE 754 double precision limit for math.exp
 
 
@@ -139,6 +140,20 @@ def require_int_positive(value: int, name: str) -> int:
     return value
 
 
+def require_sequence_not_bytes(value: object, name: str) -> None:
+    """Reject str, bytes, bytearray, and non-sequence containers."""
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
+        raise TypeError(f"{name} must be a non-string sequence, got {type(value).__name__}")
+
+
+def _checked_neg_product(rate: float, distance: float, name: str) -> float:
+    """Compute -(rate * distance), rejecting float overflow cleanly."""
+    product = rate * distance
+    if not math.isfinite(product):
+        raise OverflowError(f"{name} overflowed for rate={rate}, distance={distance}")
+    return 0.0 if product == 0.0 else -product
+
+
 def safe_exp(exponent: float, name: str = "exponent") -> float:
     """Evaluate exp(x) with prior bound checks preventing unhandled overflow."""
     val = require_finite(exponent, name)
@@ -147,6 +162,16 @@ def safe_exp(exponent: float, name: str = "exponent") -> float:
     if val < -_SAFE_MAX_EXP:
         return 0.0
     return math.exp(val)
+
+
+def safe_expm1(exponent: float, name: str = "exponent") -> float:
+    """Evaluate exp(x) - 1 with overflow protection and small-x precision."""
+    val = require_finite(exponent, name)
+    if val > _SAFE_MAX_EXP:
+        raise OverflowError(f"{name} exceeds safe numerical bound ({val} > {_SAFE_MAX_EXP})")
+    if val < -_SAFE_MAX_EXP:
+        return -1.0
+    return math.expm1(val)
 
 
 # ---------------------------------------------------------------------------
@@ -162,11 +187,16 @@ class PiecewiseLogGradient:
     segments: Tuple[Tuple[float, float], ...]
 
     def __post_init__(self) -> None:
+        require_sequence_not_bytes(self.segments, "segments")
         if not self.segments:
             raise ValueError("segments must not be empty")
         normalized: List[Tuple[float, float]] = []
         prev_start = -math.inf
-        for start, gradient in self.segments:
+        for segment in self.segments:
+            require_sequence_not_bytes(segment, "segment")
+            if len(segment) != 2:
+                raise ValueError("each segment must be a pair (distance_start_m, gradient_per_m)")
+            start, gradient = segment
             s_norm = require_nonnegative(start, "segment start")
             g_norm = require_finite(gradient, "segment gradient")
             if s_norm <= prev_start:
@@ -187,7 +217,12 @@ class PiecewiseLogGradient:
                 break
             end = self.segments[i + 1][0] if i + 1 < n_segs else dist
             width = max(0.0, min(dist, end) - start)
-            total += grad * width
+            contribution = grad * width
+            if not math.isfinite(contribution):
+                raise OverflowError("granularity segment integral overflowed")
+            total += contribution
+            if not math.isfinite(total):
+                raise OverflowError("granularity integral overflowed")
             if dist <= end:
                 break
         return total
@@ -210,6 +245,8 @@ def telemetry_resolution(
     profile: PiecewiseLogGradient,
 ) -> float:
     """Return h(r) = h0 * exp(integral_0^r k(u) du)."""
+    if not isinstance(profile, PiecewiseLogGradient):
+        raise TypeError("profile must be an instance of PiecewiseLogGradient")
     dist = require_nonnegative(distance_m, "distance_m")
     h0 = require_positive(h0_m, "h0_m")
     exponent = profile.integral(dist)
@@ -228,7 +265,15 @@ def telemetry_cell_volume(
     """Synthetic isotropic cell volume: V(r) = [h(r)]^dimensions."""
     dims = require_int_positive(dimensions, "dimensions")
     h = telemetry_resolution(distance_m, h0_m, profile)
-    return h ** dims
+    try:
+        volume = h ** dims
+    except OverflowError as exc:
+        raise OverflowError(
+            f"telemetry cell volume overflowed for h={h}, dimensions={dims}"
+        ) from exc
+    if not math.isfinite(volume) or volume <= 0.0:
+        raise OverflowError("telemetry cell volume must be strictly positive and finite")
+    return volume
 
 
 # ---------------------------------------------------------------------------
@@ -241,22 +286,36 @@ def contracted_scales(
     contraction_rate_per_m: float,
 ) -> Tuple[float, ...]:
     """Contract structural scales: s_i(d) = s_i(0) * exp(-lambda * d)."""
+    require_sequence_not_bytes(initial_scales, "initial_scales")
     dist = require_nonnegative(distance_m, "distance_m")
     rate = require_nonnegative(contraction_rate_per_m, "contraction_rate_per_m")
     if not initial_scales:
         raise ValueError("initial_scales must not be empty")
-    factor = safe_exp(-rate * dist, "contraction factor exponent")
-    if factor <= 0.0:
+    exponent = _checked_neg_product(rate, dist, "contraction factor exponent")
+    factor = safe_exp(exponent, "contraction factor exponent")
+    if not math.isfinite(factor) or factor <= 0.0:
         raise OverflowError("contraction factor underflowed to zero")
-    return tuple(require_positive(scale, "initial scale") * factor for scale in initial_scales)
+
+    contracted: List[float] = []
+    for scale in initial_scales:
+        s_val = require_positive(scale, "initial scale")
+        scaled = s_val * factor
+        if not math.isfinite(scaled) or scaled <= 0.0:
+            raise OverflowError("contracted scale underflowed to zero or became non-finite")
+        contracted.append(scaled)
+    return tuple(contracted)
 
 
 def structure_extent(scales: Sequence[float]) -> float:
-    """Euclidean norm of positive structural scales."""
+    """Euclidean norm of positive structural scales (overflow-safe via math.hypot)."""
+    require_sequence_not_bytes(scales, "scales")
     if not scales:
         raise ValueError("scales must not be empty")
     vals = [require_positive(x, "scale") for x in scales]
-    return math.sqrt(sum(x * x for x in vals))
+    extent = math.hypot(*vals)
+    if not math.isfinite(extent) or extent <= 0.0:
+        raise OverflowError("structure extent must be strictly positive and finite")
+    return extent
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +332,8 @@ class HolonymicGraph:
     edges: Tuple[Tuple[str, str], ...]
 
     def __post_init__(self) -> None:
+        require_sequence_not_bytes(self.nodes, "nodes")
+        require_sequence_not_bytes(self.edges, "edges")
         if not self.nodes:
             raise ValueError("graph must contain at least one node")
         clean_nodes: List[str] = []
@@ -286,14 +347,16 @@ class HolonymicGraph:
         node_set = set(clean_nodes)
         clean_edges: List[Tuple[str, str]] = []
         for edge in self.edges:
-            if (
-                not isinstance(edge, tuple)
-                or len(edge) != 2
-                or edge[0] not in node_set
-                or edge[1] not in node_set
-            ):
+            if not isinstance(edge, tuple) or len(edge) != 2:
+                raise ValueError("each edge must be a 2-tuple of declared node labels")
+            src, tgt = edge
+            if not isinstance(src, str) or not isinstance(tgt, str):
+                raise ValueError("edge endpoints must be strings")
+            src_clean = src.strip()
+            tgt_clean = tgt.strip()
+            if src_clean not in node_set or tgt_clean not in node_set:
                 raise ValueError("each edge must connect two declared nodes")
-            clean_edges.append((str(edge[0]), str(edge[1])))
+            clean_edges.append((src_clean, tgt_clean))
 
         object.__setattr__(self, "nodes", tuple(clean_nodes))
         object.__setattr__(self, "edges", tuple(clean_edges))
@@ -332,12 +395,17 @@ def contract_graph(
         raise TypeError("graph must be an instance of HolonymicGraph")
     dist = require_nonnegative(distance_m, "distance_m")
     rate = require_nonnegative(contraction_rate_per_m, "contraction_rate_per_m")
-    factor = safe_exp(-rate * dist, "graph contraction factor")
+    exponent = _checked_neg_product(rate, dist, "graph contraction factor")
+    factor = safe_exp(exponent, "graph contraction factor")
+    if not math.isfinite(factor) or factor <= 0.0:
+        raise OverflowError("graph contraction factor underflowed to zero")
     return ContractedHolonymicState(graph, factor)
 
 
 def encode_holonymic_code(graph: HolonymicGraph) -> str:
     """Encode canonical graph payload as URL-safe base64 string."""
+    if not isinstance(graph, HolonymicGraph):
+        raise TypeError("graph must be an instance of HolonymicGraph")
     raw = json.dumps(
         graph.canonical_payload(),
         ensure_ascii=False,
@@ -351,8 +419,9 @@ def decode_holonymic_code(code: str) -> HolonymicGraph:
     """Decode and validate a canonical URL-safe base64 graph payload."""
     if not isinstance(code, str) or not code.strip():
         raise ValueError("code must be a non-empty string")
+    code_clean = code.strip()
     try:
-        raw = base64.b64decode(code.encode("ascii"), altchars=b"-_", validate=True)
+        raw = base64.b64decode(code_clean.encode("ascii"), altchars=b"-_", validate=True)
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError("invalid holonymic code encoding or corruption") from exc
@@ -400,6 +469,24 @@ class EnergyProfile:
         object.__setattr__(self, "beta", require_nonnegative(self.beta, "beta"))
 
 
+def _checked_cell_ratio_power(
+    cell_volume: float,
+    effective_v0: float,
+    beta: float,
+) -> float:
+    """Evaluate (V(r) / V0)^beta safely with finiteness checks."""
+    ratio = cell_volume / effective_v0
+    if not math.isfinite(ratio) or ratio <= 0.0:
+        raise OverflowError("cell volume ratio must be strictly positive and finite")
+    try:
+        powered = ratio ** beta
+    except OverflowError as exc:
+        raise OverflowError("cell volume ratio power overflowed") from exc
+    if not math.isfinite(powered) or powered < 0.0:
+        raise OverflowError("cell volume ratio power must be finite and non-negative")
+    return powered
+
+
 def _integrate_loss_subinterval(
     r_start: float,
     r_end: float,
@@ -412,11 +499,15 @@ def _integrate_loss_subinterval(
     if r_end <= r_start:
         return 0.0
 
-    effective_v0 = (
-        profile.initial_cell_volume
-        if profile.initial_cell_volume is not None
-        else (h0_m ** dimensions)
-    )
+    if profile.initial_cell_volume is not None:
+        effective_v0 = profile.initial_cell_volume
+    else:
+        try:
+            effective_v0 = h0_m ** dimensions
+        except OverflowError as exc:
+            raise OverflowError("effective initial cell volume overflowed") from exc
+        if not math.isfinite(effective_v0) or effective_v0 <= 0.0:
+            raise OverflowError("effective initial cell volume must be positive and finite")
 
     break_points = [r_start]
     for seg_start, _ in granularity.segments:
@@ -428,19 +519,33 @@ def _integrate_loss_subinterval(
     for u0, u1 in zip(break_points, break_points[1:]):
         du = u1 - u0
         baseline_cost = profile.baseline_loss_per_m * du
+        if not math.isfinite(baseline_cost):
+            raise OverflowError("baseline propagation energy loss overflowed")
 
-        h_u0 = telemetry_resolution(u0, h0_m, granularity)
-        ratio_0 = ((h_u0 ** dimensions) / effective_v0) ** profile.beta
+        v_u0 = telemetry_cell_volume(u0, h0_m, granularity, dimensions)
+        ratio_0 = _checked_cell_ratio_power(v_u0, effective_v0, profile.beta)
         k = granularity.gradient_at(u0)
         gamma = dimensions * profile.beta * k
+        if not math.isfinite(gamma):
+            raise OverflowError("energy integration exponent rate overflowed")
 
-        if abs(gamma) < 1e-11:
+        x = gamma * du
+        if not math.isfinite(x):
+            raise OverflowError("energy integration exponent overflowed")
+
+        if gamma == 0.0:
             kappa_cost = profile.kappa0 * ratio_0 * du
+        elif abs(x) < _TAYLOR_TOL:
+            kappa_cost = profile.kappa0 * ratio_0 * du * (1.0 + 0.5 * x)
         else:
-            exp_term = safe_exp(gamma * du, "gamma integration") - 1.0
+            exp_term = safe_expm1(x, "gamma integration")
             kappa_cost = (profile.kappa0 * ratio_0 / gamma) * exp_term
 
-        total_loss += baseline_cost + kappa_cost
+        if not math.isfinite(kappa_cost) or kappa_cost < -_EPS:
+            raise OverflowError("granularity propagation energy loss became invalid")
+        total_loss += baseline_cost + max(0.0, kappa_cost)
+        if not math.isfinite(total_loss):
+            raise OverflowError("total propagation energy loss overflowed")
 
     return total_loss
 
@@ -454,6 +559,14 @@ def compute_energy_profile(
     exact_analytical: bool = True,
 ) -> Tuple[Tuple[float, float, float], ...]:
     """Compute (distance, cell_volume, available_energy) sequence."""
+    if not isinstance(profile, EnergyProfile):
+        raise TypeError("profile must be an instance of EnergyProfile")
+    if not isinstance(granularity, PiecewiseLogGradient):
+        raise TypeError("granularity must be an instance of PiecewiseLogGradient")
+    if not isinstance(exact_analytical, bool):
+        raise TypeError("exact_analytical must be a bool")
+    require_sequence_not_bytes(distances_m, "distances_m")
+
     dims = require_int_positive(dimensions, "dimensions")
     if not distances_m:
         raise ValueError("distances_m must not be empty")
@@ -468,17 +581,23 @@ def compute_energy_profile(
     first_cell = telemetry_cell_volume(distances[0], h0, granularity, dims)
     rows: List[Tuple[float, float, float]] = [(distances[0], first_cell, energy)]
 
-    effective_v0 = (
-        profile.initial_cell_volume
-        if profile.initial_cell_volume is not None
-        else (h0 ** dims)
-    )
+    if profile.initial_cell_volume is not None:
+        effective_v0 = profile.initial_cell_volume
+    else:
+        try:
+            effective_v0 = h0 ** dims
+        except OverflowError as exc:
+            raise OverflowError("effective initial cell volume overflowed") from exc
+        if not math.isfinite(effective_v0) or effective_v0 <= 0.0:
+            raise OverflowError("effective initial cell volume must be positive and finite")
 
     prev_dist = distances[0]
     prev_rate: Optional[float] = None
     if not exact_analytical:
-        ratio = first_cell / effective_v0
-        prev_rate = profile.baseline_loss_per_m + profile.kappa0 * (ratio ** profile.beta)
+        ratio_pow = _checked_cell_ratio_power(first_cell, effective_v0, profile.beta)
+        prev_rate = profile.baseline_loss_per_m + profile.kappa0 * ratio_pow
+        if not math.isfinite(prev_rate):
+            raise OverflowError("initial energy loss rate overflowed")
 
     for dist in distances[1:]:
         cell = telemetry_cell_volume(dist, h0, granularity, dims)
@@ -486,11 +605,16 @@ def compute_energy_profile(
             loss = _integrate_loss_subinterval(prev_dist, dist, profile, h0, granularity, dims)
             energy = max(0.0, energy - loss)
         else:
-            ratio = cell / effective_v0
-            curr_rate = profile.baseline_loss_per_m + profile.kappa0 * (ratio ** profile.beta)
+            ratio_pow = _checked_cell_ratio_power(cell, effective_v0, profile.beta)
+            curr_rate = profile.baseline_loss_per_m + profile.kappa0 * ratio_pow
+            if not math.isfinite(curr_rate):
+                raise OverflowError("energy loss rate overflowed")
             delta = dist - prev_dist
             assert prev_rate is not None
-            energy = max(0.0, energy - 0.5 * (prev_rate + curr_rate) * delta)
+            trap_loss = 0.5 * (prev_rate + curr_rate) * delta
+            if not math.isfinite(trap_loss):
+                raise OverflowError("trapezoidal energy loss overflowed")
+            energy = max(0.0, energy - trap_loss)
             prev_rate = curr_rate
 
         rows.append((dist, cell, energy))
@@ -499,19 +623,30 @@ def compute_energy_profile(
     return tuple(rows)
 
 
+def _validate_profile_row(row: object) -> Tuple[float, float, float]:
+    """Validate a single (distance, cell_volume, energy) row."""
+    if isinstance(row, (str, bytes, bytearray)) or not isinstance(row, (tuple, list)) or len(row) != 3:
+        raise ValueError("each profile row must be a 3-element tuple/list (distance, cell_volume, energy)")
+    distance, cell, energy = row
+    dist = require_nonnegative(distance, "distance")
+    cell_val = require_nonnegative(cell, "cell_volume")
+    e_val = require_nonnegative(energy, "energy")
+    return dist, cell_val, e_val
+
+
 def find_energy_limit(
     profile_rows: Sequence[Tuple[float, float, float]],
     minimum_energy: float = 0.0,
 ) -> Optional[float]:
     """Return the first sampled distance where energy <= minimum_energy."""
+    require_sequence_not_bytes(profile_rows, "profile_rows")
     min_e = require_nonnegative(minimum_energy, "minimum_energy")
     if not profile_rows:
         raise ValueError("profile_rows must not be empty")
     prev_d = -math.inf
     prev_e = math.inf
-    for distance, _cell, energy in profile_rows:
-        dist = require_nonnegative(distance, "distance")
-        e_val = require_nonnegative(energy, "energy")
+    for row in profile_rows:
+        dist, _cell, e_val = _validate_profile_row(row)
         if dist <= prev_d:
             raise ValueError("profile distances must be strictly increasing")
         if e_val > prev_e + _EPS:
@@ -532,8 +667,11 @@ def find_energy_limit_interpolated(
     between adjacent sampled points.
 
     This is a piecewise-linear estimate, not an exact analytical root
-    of the continuous energy equation.
+    of the continuous energy equation. Note also that if upstream energy
+    values are clamped to 0.0 at a sampled point, linear interpolation
+    uses the clamped sample rather than the unconstrained continuation.
     """
+    require_sequence_not_bytes(profile_rows, "profile_rows")
     min_e = require_nonnegative(minimum_energy, "minimum_energy")
     if not profile_rows:
         raise ValueError("profile_rows must not be empty")
@@ -541,9 +679,8 @@ def find_energy_limit_interpolated(
     prev_d: Optional[float] = None
     prev_e: Optional[float] = None
 
-    for distance, _cell, energy in profile_rows:
-        dist = require_nonnegative(distance, "distance")
-        e_val = require_nonnegative(energy, "energy")
+    for row in profile_rows:
+        dist, _cell, e_val = _validate_profile_row(row)
 
         if prev_d is not None and prev_e is not None:
             if dist <= prev_d:
@@ -552,10 +689,14 @@ def find_energy_limit_interpolated(
                 raise ValueError("energy profile must be monotone non-increasing")
 
             if e_val <= min_e:
-                if abs(prev_e - e_val) <= _EPS:
+                energy_drop = prev_e - e_val
+                if energy_drop <= _EPS:
                     return dist
-                fraction = (prev_e - min_e) / (prev_e - e_val)
-                return prev_d + fraction * (dist - prev_d)
+                fraction = (prev_e - min_e) / energy_drop
+                estimate = prev_d + fraction * (dist - prev_d)
+                if not math.isfinite(estimate):
+                    raise OverflowError("interpolated energy limit became non-finite")
+                return estimate
 
         elif e_val <= min_e:
             return dist
@@ -597,11 +738,14 @@ def radial_overlap_length(first: RadialDomain, second: RadialDomain) -> float:
 
 
 def radial_overlap_fraction(first: RadialDomain, second: RadialDomain) -> float:
-    """Jaccard index of 1D interval domains: Intersection / Union."""
+    """
+    Jaccard index of 1D interval domains: Intersection / Union.
+    For two zero-length domains, returns 1.0 if they coincide and 0.0 otherwise.
+    """
     overlap = radial_overlap_length(first, second)
     union = first.length_m + second.length_m - overlap
     if union <= _EPS:
-        return 1.0
+        return 1.0 if abs(first.start_m - second.start_m) <= _EPS else 0.0
     return overlap / union
 
 
@@ -618,7 +762,11 @@ def latent_availability(
     d = require_nonnegative(depth, "depth")
     s = require_positive(depth_scale, "depth_scale")
     b = require_probability(baseline, "baseline")
-    return b * safe_exp(-d / s, "availability decay")
+    exponent = -d / s
+    if not math.isfinite(exponent):
+        raise OverflowError("availability decay exponent overflowed")
+    value = b * safe_exp(exponent, "availability decay")
+    return min(1.0, max(0.0, value))
 
 
 def formation_energy(
@@ -630,7 +778,10 @@ def formation_energy(
     d = require_nonnegative(depth, "depth")
     e_base = require_nonnegative(base_energy, "base_energy")
     c_form = require_nonnegative(formation_cost_per_depth, "formation_cost_per_depth")
-    return e_base + c_form * d
+    result = e_base + c_form * d
+    if not math.isfinite(result):
+        raise OverflowError("formation energy overflowed")
+    return result
 
 
 def reactivation_energy(
@@ -651,7 +802,13 @@ def reactivation_energy(
     e_rec = require_nonnegative(reconstruction_energy, "reconstruction_energy")
     n = require_int_nonnegative(repetition_count, "repetition_count")
     lr = require_nonnegative(learning_rate, "learning_rate")
-    return e_min + e_rec / (1.0 + lr * n)
+    denom = 1.0 + lr * n
+    if not math.isfinite(denom):
+        return e_min
+    result = e_min + e_rec / denom
+    if not math.isfinite(result):
+        raise OverflowError("reactivation energy overflowed")
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -702,15 +859,54 @@ class ActivationState:
     manifestations: Mapping[str, bool]
     threshold: float
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.activations, Mapping):
+            raise TypeError("activations must be a mapping")
+        if not isinstance(self.manifestations, Mapping):
+            raise TypeError("manifestations must be a mapping")
+
+        theta = require_probability(self.threshold, "threshold")
+        if theta <= 0.0:
+            raise ValueError("threshold must be strictly positive (> 0)")
+
+        clean_act: Dict[str, float] = {}
+        for k, v in self.activations.items():
+            if not isinstance(k, str) or not k.strip():
+                raise ValueError("activation trace labels must be non-empty strings")
+            clean_act[k] = require_probability(v, f"activation[{k}]")
+
+        clean_man: Dict[str, bool] = {}
+        for k, v in self.manifestations.items():
+            if not isinstance(k, str) or not k.strip():
+                raise ValueError("manifestation trace labels must be non-empty strings")
+            if not isinstance(v, bool):
+                raise TypeError(f"manifestation[{k}] must be a bool, got {type(v).__name__}")
+            clean_man[k] = v
+
+        if set(clean_act.keys()) != set(clean_man.keys()):
+            raise ValueError("activations and manifestations must contain identical trace labels")
+
+        for k, act_val in clean_act.items():
+            expected_m = act_val >= theta
+            if clean_man[k] != expected_m:
+                raise ValueError(
+                    f"inconsistent manifestation flag for '{k}': "
+                    f"activation={act_val}, threshold={theta}, manifested={clean_man[k]}"
+                )
+
+        object.__setattr__(self, "activations", MappingProxyType(clean_act))
+        object.__setattr__(self, "manifestations", MappingProxyType(clean_man))
+        object.__setattr__(self, "threshold", theta)
+
     def is_manifested(self, label: str) -> bool:
         """Query thresholded logical manifestation M_i for a specific trace."""
-        if label not in self.manifestations:
+        if not isinstance(label, str) or label not in self.manifestations:
             raise KeyError(f"trace '{label}' not present in activation state")
         return self.manifestations[label]
 
     def activation_of(self, label: str) -> float:
         """Query continuous dynamic activation level a_i for a specific trace."""
-        if label not in self.activations:
+        if not isinstance(label, str) or label not in self.activations:
             raise KeyError(f"trace '{label}' not present in activation state")
         return self.activations[label]
 
@@ -720,23 +916,28 @@ class AssociativeNetwork:
     """
     Network linking traces through directed, weighted associations w_ji.
 
-    Synchronous propagation dynamics:
+    Synchronous propagation dynamics with sustained forcing:
       u_i(t)   = gamma_c * c_i + gamma_v * v_i + sum_{j -> i} w_ji * a_j(t)
       a_i(t+1) = min(1, A_i * alpha * u_i(t))
       M_i(t+1) = 1 if a_i(t+1) >= theta else 0
 
     Where:
-      - c_i   : sensory or contextual cue stimulation;
-      - v_i   : voluntary retrieval stimulation;
+      - c_i   : sensory or contextual cue stimulation (reinjected at each step);
+      - v_i   : voluntary retrieval stimulation (reinjected at each step);
       - w_ji  : weight of the directed association j -> i;
       - A_i   : latent availability of trace i (distinct from a_i and M_i);
       - alpha : functional coupling factor;
       - theta : manifestation threshold.
 
-    Important directionality property:
-      A declared association (j -> i) does NOT automatically imply (i -> j).
-      To model propagation in both directions, both directed edges must be
-      declared explicitly.
+    Important modeling properties:
+      1. Directionality: declaring (j -> i) does NOT automatically imply (i -> j).
+         To model propagation in both directions, declare both directed edges.
+      2. Sustained forcing: c_i and v_i carry no time index t; they are injected
+         at every propagation iteration t -> t + 1 (modeling sustained cueing or
+         sustained voluntary effort, not a single pulse emitted only at t = 0).
+         On cyclic graphs without explicit damping, sustained forcing can drive
+         activations up to saturation (1.0).
+      3. Multi-edges: repeated directed entries (j -> i, w) accumulate additively.
     """
     traces: Tuple[TraceNode, ...]
     weights: Tuple[Tuple[str, str, float], ...]  # (source, target, weight)
@@ -744,19 +945,32 @@ class AssociativeNetwork:
     coupling_factor: float = 1.0
 
     def __post_init__(self) -> None:
+        require_sequence_not_bytes(self.traces, "traces")
+        require_sequence_not_bytes(self.weights, "weights")
         if not self.traces:
             raise ValueError("traces must not be empty")
+        for t in self.traces:
+            if not isinstance(t, TraceNode):
+                raise TypeError("each element of traces must be a TraceNode instance")
+
         labels = [t.label for t in self.traces]
         if len(set(labels)) != len(labels):
             raise ValueError("trace labels must be unique")
         label_set = set(labels)
 
         normalized_weights: List[Tuple[str, str, float]] = []
-        for src, tgt, w in self.weights:
-            if src not in label_set or tgt not in label_set:
-                raise ValueError(f"weight references undeclared trace: ({src}, {tgt})")
-            w_norm = require_probability(w, f"weight ({src} -> {tgt})")
-            normalized_weights.append((src, tgt, w_norm))
+        for entry in self.weights:
+            if not isinstance(entry, tuple) or len(entry) != 3:
+                raise ValueError("each weight entry must be a 3-tuple (source, target, weight)")
+            src, tgt, w = entry
+            if not isinstance(src, str) or not isinstance(tgt, str):
+                raise ValueError("weight source and target labels must be strings")
+            src_clean = src.strip()
+            tgt_clean = tgt.strip()
+            if src_clean not in label_set or tgt_clean not in label_set:
+                raise ValueError(f"weight references undeclared trace: ({src_clean}, {tgt_clean})")
+            w_norm = require_probability(w, f"weight ({src_clean} -> {tgt_clean})")
+            normalized_weights.append((src_clean, tgt_clean, w_norm))
 
         theta = require_probability(self.manifestation_threshold, "manifestation_threshold")
         if theta <= 0.0:
@@ -771,15 +985,15 @@ class AssociativeNetwork:
 
     def evaluate_reactivation(
         self,
-        cues: Optional[Dict[str, float]] = None,
-        voluntary_retrieval: Optional[Dict[str, float]] = None,
+        cues: Optional[Mapping[str, float]] = None,
+        voluntary_retrieval: Optional[Mapping[str, float]] = None,
         gamma_cue: float = 1.0,
         gamma_vol: float = 1.0,
         propagation_steps: int = 1,
     ) -> ActivationState:
         """
-        Synchronously propagate associative cues and voluntary retrieval signals
-        across directed weighted edges (source -> target).
+        Synchronously propagate sustained associative cues and voluntary retrieval
+        signals across directed weighted edges (source -> target).
 
         At t = 0:
           a_i(0) = min(1, A_i * alpha * (gamma_c * c_i + gamma_v * v_i))
@@ -787,52 +1001,79 @@ class AssociativeNetwork:
           u_i(t)   = gamma_c * c_i + gamma_v * v_i + sum_{j -> i} w_ji * a_j(t)
           a_i(t+1) = min(1, A_i * alpha * u_i(t))
 
-        Returned mappings are wrapped in MappingProxyType to prevent accidental
-        mutation of computed results.
+        Note: external inputs (c_i, v_i) are reinjected at every step (sustained
+        forcing). Returned mappings are immutable MappingProxyType views.
         """
         steps = require_int_nonnegative(propagation_steps, "propagation_steps")
         g_cue = require_nonnegative(gamma_cue, "gamma_cue")
         g_vol = require_nonnegative(gamma_vol, "gamma_vol")
 
         cue_map = {t.label: 0.0 for t in self.traces}
-        if cues:
+        if cues is not None:
+            if not isinstance(cues, Mapping):
+                raise TypeError("cues must be a mapping or None")
             for k, v in cues.items():
-                if k not in cue_map:
+                if not isinstance(k, str) or k not in cue_map:
                     raise KeyError(f"unknown cue target: {k}")
                 cue_map[k] = require_probability(v, f"cue[{k}]")
 
         vol_map = {t.label: 0.0 for t in self.traces}
-        if voluntary_retrieval:
+        if voluntary_retrieval is not None:
+            if not isinstance(voluntary_retrieval, Mapping):
+                raise TypeError("voluntary_retrieval must be a mapping or None")
             for k, v in voluntary_retrieval.items():
-                if k not in vol_map:
+                if not isinstance(k, str) or k not in vol_map:
                     raise KeyError(f"unknown voluntary retrieval target: {k}")
                 vol_map[k] = require_probability(v, f"voluntary[{k}]")
+
+        # Precompute availability and constant sustained external drive per trace
+        availability_map: Dict[str, float] = {t.label: t.availability for t in self.traces}
+        ext_drive_map: Dict[str, float] = {}
+        for t in self.traces:
+            lbl = t.label
+            cue_term = g_cue * cue_map[lbl]
+            vol_term = g_vol * vol_map[lbl]
+            ext_val = cue_term + vol_term
+            if not math.isfinite(ext_val):
+                raise OverflowError(f"external drive overflowed for trace '{lbl}'")
+            ext_drive_map[lbl] = ext_val
 
         # Initial activation (t = 0): direct external drive modulated by latent availability
         current_a: Dict[str, float] = {}
         for t in self.traces:
-            ext_drive = g_cue * cue_map[t.label] + g_vol * vol_map[t.label]
-            raw = self.coupling_factor * t.availability * ext_drive
-            current_a[t.label] = min(1.0, max(0.0, raw))
+            lbl = t.label
+            raw = self.coupling_factor * availability_map[lbl] * ext_drive_map[lbl]
+            if not math.isfinite(raw):
+                raise OverflowError(f"initial activation overflowed for trace '{lbl}'")
+            current_a[lbl] = min(1.0, max(0.0, raw))
 
-        # Synchronous iterative associative spreading: all a_i(t+1) read from a_j(t)
-        for _ in range(steps):
-            next_a: Dict[str, float] = {}
-            for target in self.traces:
-                t_lbl = target.label
-                ext_drive = g_cue * cue_map[t_lbl] + g_vol * vol_map[t_lbl]
-                assoc_drive = sum(
-                    w * current_a[src]
-                    for src, tgt, w in self.weights
-                    if tgt == t_lbl
-                )
-                total_drive = ext_drive + assoc_drive
-                raw = self.coupling_factor * target.availability * total_drive
-                next_a[t_lbl] = min(1.0, max(0.0, raw))
-            current_a = next_a
+        if steps > 0:
+            # Build incoming adjacency map once for O(steps * (|V| + |E|)) propagation
+            incoming: Dict[str, List[Tuple[str, float]]] = {t.label: [] for t in self.traces}
+            for src, tgt, w in self.weights:
+                incoming[tgt].append((src, w))
 
-        # Logical manifestation indicator M_i derived from a_i and threshold theta
-        manifestations = {
+            # Synchronous iterative associative spreading: all a_i(t+1) read from a_j(t)
+            for _ in range(steps):
+                next_a: Dict[str, float] = {}
+                for target in self.traces:
+                    t_lbl = target.label
+                    assoc_drive = 0.0
+                    for src, w in incoming[t_lbl]:
+                        assoc_drive += w * current_a[src]
+                        if not math.isfinite(assoc_drive):
+                            raise OverflowError(f"associative drive overflowed for trace '{t_lbl}'")
+                    total_drive = ext_drive_map[t_lbl] + assoc_drive
+                    if not math.isfinite(total_drive):
+                        raise OverflowError(f"total drive overflowed for trace '{t_lbl}'")
+                    raw = self.coupling_factor * availability_map[t_lbl] * total_drive
+                    if not math.isfinite(raw):
+                        raise OverflowError(f"activation overflowed for trace '{t_lbl}'")
+                    next_a[t_lbl] = min(1.0, max(0.0, raw))
+                current_a = next_a
+
+        # Logical manifestation indicator M_i derived strictly from a_i >= theta
+        manifestations: Dict[str, bool] = {
             lbl: (act >= self.manifestation_threshold)
             for lbl, act in current_a.items()
         }
@@ -901,6 +1142,7 @@ def execute_full_biofield_audit() -> Dict[str, object]:
     )
 
     return {
+        "propagation_mode": "synchronous_sustained_forcing",
         "graph_signature_preserved": signature_before == signature_after,
         "contraction_factor": contracted.contraction_factor,
         "final_telemetry_resolution": telemetry_resolution(1.0, 1.0, granularity),
@@ -923,7 +1165,7 @@ def execute_full_biofield_audit() -> Dict[str, object]:
 # ---------------------------------------------------------------------------
 
 class TestHolonymicContractionAudit(unittest.TestCase):
-    """Regression suite preserving exact Unified Engine v2.0 invariants."""
+    """Regression suite preserving exact Unified Engine v2.0/v2.1 invariants."""
 
     def setUp(self) -> None:
         self.graph = synthetic_holonymic_graph()
@@ -998,6 +1240,9 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         self.assertAlmostEqual(radial_overlap_length(second, first), 0.5)
         fraction = radial_overlap_fraction(first, second)
         self.assertTrue(0.0 <= fraction <= 1.0)
+        # Disjoint degenerate points must return Jaccard index 0.0 (not 1.0)
+        self.assertEqual(radial_overlap_fraction(RadialDomain(0.2, 0.2), RadialDomain(0.8, 0.8)), 0.0)
+        self.assertEqual(radial_overlap_fraction(RadialDomain(0.2, 0.2), RadialDomain(0.2, 0.2)), 1.0)
 
     def test_hct_11_moderate_depth_latent_availability(self) -> None:
         availability = latent_availability(0.5, 2.0, 0.9)
@@ -1034,18 +1279,34 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         self.assertAlmostEqual(rows[0][2] - rows[1][2], expected_loss, places=11)
 
     def test_hct_16_interpolated_energy_limit_accuracy(self) -> None:
-        profile = EnergyProfile(initial_energy=1.0, baseline_loss_per_m=1.0, kappa0=0.0, beta=1.0)
-        rows = compute_energy_profile(
+        zero_grad = PiecewiseLogGradient(((0.0, 0.0),))
+        # Unclamped linear segment: E(0)=1.5, E(0.7)=0.8, E(1.4)=0.1 -> crosses 0.5 at r=1.0
+        unclamped_profile = EnergyProfile(initial_energy=1.5, baseline_loss_per_m=1.0, kappa0=0.0, beta=1.0)
+        unclamped_rows = compute_energy_profile(
             distances_m=(0.0, 0.7, 1.4),
-            profile=profile,
+            profile=unclamped_profile,
             h0_m=1.0,
-            granularity=PiecewiseLogGradient(((0.0, 0.0),)),
+            granularity=zero_grad,
             exact_analytical=True,
         )
-        interpolated = find_energy_limit_interpolated(rows, minimum_energy=0.0)
+        interpolated = find_energy_limit_interpolated(unclamped_rows, minimum_energy=0.5)
         self.assertIsNotNone(interpolated)
         assert interpolated is not None
         self.assertAlmostEqual(interpolated, 1.0, places=11)
+
+        # Clamped segment: E(0)=1.0, E(0.7)=0.3, E(1.4)=0.0 (clamped) -> hits 0.0 at sample 1.4
+        clamped_profile = EnergyProfile(initial_energy=1.0, baseline_loss_per_m=1.0, kappa0=0.0, beta=1.0)
+        clamped_rows = compute_energy_profile(
+            distances_m=(0.0, 0.7, 1.4),
+            profile=clamped_profile,
+            h0_m=1.0,
+            granularity=zero_grad,
+            exact_analytical=True,
+        )
+        clamped_limit = find_energy_limit_interpolated(clamped_rows, minimum_energy=0.0)
+        self.assertIsNotNone(clamped_limit)
+        assert clamped_limit is not None
+        self.assertAlmostEqual(clamped_limit, 1.4, places=11)
 
     def test_hct_17_multigraph_edge_preservation(self) -> None:
         g = HolonymicGraph(nodes=("A", "B"), edges=(("A", "B"), ("A", "B")))
@@ -1079,17 +1340,25 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
         )
 
     def test_har_01_boolean_rejection_in_dimensions_and_counters(self) -> None:
-        """Reject boolean masquerading as int in counters/dimensions."""
+        """Reject boolean masquerading as int in counters, dimensions, and steps."""
         with self.assertRaises(TypeError):
             telemetry_cell_volume(1.0, 1.0, PiecewiseLogGradient(((0.0, 0.0),)), dimensions=True)  # type: ignore[arg-type]
         with self.assertRaises(TypeError):
             reactivation_energy(0.5, 0.1, 1.0, repetition_count=True, learning_rate=0.2)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            self.network.evaluate_reactivation(cues={"trace_A": 0.5}, propagation_steps=True)  # type: ignore[arg-type]
 
     def test_har_02_safe_exponential_bound(self) -> None:
-        """Verify safe_exp catches overflow before unhandled exception."""
+        """Verify safe_exp bounds and underflow guards across contraction and resolution."""
         with self.assertRaises(OverflowError):
             safe_exp(800.0, "large_exp")
         self.assertEqual(safe_exp(-800.0), 0.0)
+        with self.assertRaises(OverflowError):
+            contracted_scales((1.0, 2.0), 800.0, 1.0)
+        with self.assertRaises(OverflowError):
+            contract_graph(synthetic_holonymic_graph(), 800.0, 1.0)
+        with self.assertRaises(OverflowError):
+            telemetry_resolution(800.0, 1.0, PiecewiseLogGradient(((0.0, -1.0),)))
 
     def test_har_03_cue_direct_activation(self) -> None:
         """A single cue activates its direct target proportionally to availability."""
@@ -1113,7 +1382,6 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
 
     def test_har_06_distinction_activation_vs_manifestation(self) -> None:
         """Trace can be activated without crossing manifestation threshold."""
-        # Trace B threshold is 0.5. Send a weak cue to trace A.
         state = self.network.evaluate_reactivation(cues={"trace_A": 0.2}, propagation_steps=1)
         act_b = state.activation_of("trace_B")
         self.assertGreater(act_b, 0.0)
@@ -1142,11 +1410,15 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
         self.assertFalse(state.is_manifested("trace_C"))
 
     def test_har_10_deterministic_reproducibility(self) -> None:
-        """Repeated evaluation with identical parameters yields identical activations."""
+        """Repeated runs match identically and returned state mappings are immutable."""
         run_1 = self.network.evaluate_reactivation(cues={"trace_A": 0.7, "trace_C": 0.5}, propagation_steps=2)
         run_2 = self.network.evaluate_reactivation(cues={"trace_A": 0.7, "trace_C": 0.5}, propagation_steps=2)
         self.assertEqual(run_1.activations, run_2.activations)
         self.assertEqual(run_1.manifestations, run_2.manifestations)
+        with self.assertRaises(TypeError):
+            run_1.activations["trace_A"] = 0.0  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            run_1.manifestations["trace_A"] = True  # type: ignore[index]
 
 
 # ---------------------------------------------------------------------------
