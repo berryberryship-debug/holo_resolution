@@ -4,7 +4,20 @@
 BIOFIELD MODEL — Holonymic Contraction, Energy Audit & Associative Reactivation
 Author: Xioranne Lessard
 Laboratory: Axiomes Base Labs
-Version: Unified Engine v2.1 (Associative Layer Extension)
+Version: Unified Engine v2.1 (Associative Layer Extension — Audited Corrections)
+
+Architecture (4 layers)
+-----------------------
+Layer 1 — Holonymic structure:
+    Contraction, geometry, canonical graph signature, and topological conservation.
+Layer 2 — Energy and depth:
+    Formation energy, latent availability, and reactivation cost.
+Layer 3 — Associative reactivation:
+    Sensory/contextual cues, directed weighted associations, voluntary retrieval,
+    and synchronous dynamic activation.
+Layer 4 — Manifestation:
+    Thresholded logical manifestation indicator M_i, strictly distinct from
+    latent availability A_i and continuous activation a_i.
 
 Purpose
 -------
@@ -19,10 +32,17 @@ Synthetic mathematical and algorithmic framework auditing:
 8. Reduction of reactivation cost with repetition toward a plateau;
 9. Associative reactivation layer:
    - Distinction between latent availability A_i, dynamic activation a_i,
-     and thresholded manifestation M_i;
-   - Weighted propagation across associative traces;
+     and thresholded logical manifestation M_i;
+   - Directed weighted synchronous propagation across associative traces;
    - Multi-cue and voluntary retrieval summation;
    - Sub-threshold latent preservation without conscious emergence.
+
+Illustrative Synthetic Scenario
+-------------------------------
+Contextual convergence such as ("père", "cheminée", "25 décembre") -> "père Noël"
+may serve strictly as a synthetic association example illustrating how a latent
+trace can remain available without manifestation, then cross a threshold through
+converging cues. It does NOT demonstrate extracerebral memory storage.
 
 Epistemological Boundary
 ------------------------
@@ -44,7 +64,8 @@ import json
 import math
 import unittest
 from dataclasses import dataclass
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from types import MappingProxyType
+from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -193,8 +214,8 @@ def telemetry_resolution(
     h0 = require_positive(h0_m, "h0_m")
     exponent = profile.integral(dist)
     res = h0 * safe_exp(exponent, "telemetry exponent")
-    if res <= 0.0:
-        raise OverflowError("telemetry resolution collapsed to non-positive value")
+    if not math.isfinite(res) or res <= 0.0:
+        raise OverflowError("telemetry resolution must be strictly positive and finite")
     return res
 
 
@@ -225,6 +246,8 @@ def contracted_scales(
     if not initial_scales:
         raise ValueError("initial_scales must not be empty")
     factor = safe_exp(-rate * dist, "contraction factor exponent")
+    if factor <= 0.0:
+        raise OverflowError("contraction factor underflowed to zero")
     return tuple(require_positive(scale, "initial scale") * factor for scale in initial_scales)
 
 
@@ -504,7 +527,13 @@ def find_energy_limit_interpolated(
     profile_rows: Sequence[Tuple[float, float, float]],
     minimum_energy: float = 0.0,
 ) -> Optional[float]:
-    """Interpolate exact distance at which energy crosses minimum_energy."""
+    """
+    Estimate the threshold-crossing distance using linear interpolation
+    between adjacent sampled points.
+
+    This is a piecewise-linear estimate, not an exact analytical root
+    of the continuous energy equation.
+    """
     min_e = require_nonnegative(minimum_energy, "minimum_energy")
     if not profile_rows:
         raise ValueError("profile_rows must not be empty")
@@ -611,7 +640,12 @@ def reactivation_energy(
     repetition_count: int,
     learning_rate: float,
 ) -> float:
-    """E_react(n) = E_min + E_reconstruction / (1 + learning_rate * n)."""
+    """
+    E_react(n) = E_min + E_reconstruction / (1 + learning_rate * n).
+
+    Depth is validated but is not currently a direct term in this
+    reactivation-cost equation.
+    """
     require_nonnegative(depth, "depth")
     e_min = require_nonnegative(minimum_energy, "minimum_energy")
     e_rec = require_nonnegative(reconstruction_energy, "reconstruction_energy")
@@ -655,23 +689,27 @@ class TraceNode:
 @dataclass(frozen=True)
 class ActivationState:
     """
-    Represents the operational state of traces after cue propagation.
-    - activations: mapping of trace label -> dynamic activation a_i in [0, 1];
-    - manifestations: mapping of trace label -> boolean manifestation flag M_i;
-    - threshold: manifestation threshold theta in (0, 1].
+    État opérationnel des traces.
+
+    A_i : disponibilité latente de la trace.
+    a_i : niveau dynamique d'activation.
+    M_i : manifestation modélisée après franchissement du seuil.
+
+    Une trace peut être disponible sans être activée.
+    Elle peut être activée sans atteindre le seuil de manifestation.
     """
-    activations: Dict[str, float]
-    manifestations: Dict[str, bool]
+    activations: Mapping[str, float]
+    manifestations: Mapping[str, bool]
     threshold: float
 
     def is_manifested(self, label: str) -> bool:
-        """Query conscious/manifested emergence for a specific trace."""
+        """Query thresholded logical manifestation M_i for a specific trace."""
         if label not in self.manifestations:
             raise KeyError(f"trace '{label}' not present in activation state")
         return self.manifestations[label]
 
     def activation_of(self, label: str) -> float:
-        """Query continuous activation level for a specific trace."""
+        """Query continuous dynamic activation level a_i for a specific trace."""
         if label not in self.activations:
             raise KeyError(f"trace '{label}' not present in activation state")
         return self.activations[label]
@@ -680,11 +718,25 @@ class ActivationState:
 @dataclass(frozen=True)
 class AssociativeNetwork:
     """
-    Network linking traces through directed, weighted associations W_ij.
-    Propagation dynamics:
-      input_i = gamma_cue * cue_i + gamma_vol * vol_i + sum_j W_ji * a_j
-      a_i = min(1.0, max(0.0, alpha * A_i * input_i))
-      M_i = (a_i >= theta)
+    Network linking traces through directed, weighted associations w_ji.
+
+    Synchronous propagation dynamics:
+      u_i(t)   = gamma_c * c_i + gamma_v * v_i + sum_{j -> i} w_ji * a_j(t)
+      a_i(t+1) = min(1, A_i * alpha * u_i(t))
+      M_i(t+1) = 1 if a_i(t+1) >= theta else 0
+
+    Where:
+      - c_i   : sensory or contextual cue stimulation;
+      - v_i   : voluntary retrieval stimulation;
+      - w_ji  : weight of the directed association j -> i;
+      - A_i   : latent availability of trace i (distinct from a_i and M_i);
+      - alpha : functional coupling factor;
+      - theta : manifestation threshold.
+
+    Important directionality property:
+      A declared association (j -> i) does NOT automatically imply (i -> j).
+      To model propagation in both directions, both directed edges must be
+      declared explicitly.
     """
     traces: Tuple[TraceNode, ...]
     weights: Tuple[Tuple[str, str, float], ...]  # (source, target, weight)
@@ -726,7 +778,17 @@ class AssociativeNetwork:
         propagation_steps: int = 1,
     ) -> ActivationState:
         """
-        Propagate associative cues and voluntary retrieval signals across traces.
+        Synchronously propagate associative cues and voluntary retrieval signals
+        across directed weighted edges (source -> target).
+
+        At t = 0:
+          a_i(0) = min(1, A_i * alpha * (gamma_c * c_i + gamma_v * v_i))
+        At each synchronous step t -> t + 1:
+          u_i(t)   = gamma_c * c_i + gamma_v * v_i + sum_{j -> i} w_ji * a_j(t)
+          a_i(t+1) = min(1, A_i * alpha * u_i(t))
+
+        Returned mappings are wrapped in MappingProxyType to prevent accidental
+        mutation of computed results.
         """
         steps = require_int_nonnegative(propagation_steps, "propagation_steps")
         g_cue = require_nonnegative(gamma_cue, "gamma_cue")
@@ -746,14 +808,14 @@ class AssociativeNetwork:
                     raise KeyError(f"unknown voluntary retrieval target: {k}")
                 vol_map[k] = require_probability(v, f"voluntary[{k}]")
 
-        # Initial activation: direct external drive modulated by latent availability
+        # Initial activation (t = 0): direct external drive modulated by latent availability
         current_a: Dict[str, float] = {}
         for t in self.traces:
             ext_drive = g_cue * cue_map[t.label] + g_vol * vol_map[t.label]
             raw = self.coupling_factor * t.availability * ext_drive
             current_a[t.label] = min(1.0, max(0.0, raw))
 
-        # Iterative associative spreading: source -> target
+        # Synchronous iterative associative spreading: all a_i(t+1) read from a_j(t)
         for _ in range(steps):
             next_a: Dict[str, float] = {}
             for target in self.traces:
@@ -769,14 +831,15 @@ class AssociativeNetwork:
                 next_a[t_lbl] = min(1.0, max(0.0, raw))
             current_a = next_a
 
+        # Logical manifestation indicator M_i derived from a_i and threshold theta
         manifestations = {
             lbl: (act >= self.manifestation_threshold)
             for lbl, act in current_a.items()
         }
 
         return ActivationState(
-            activations=current_a,
-            manifestations=manifestations,
+            activations=MappingProxyType(dict(current_a)),
+            manifestations=MappingProxyType(dict(manifestations)),
             threshold=self.manifestation_threshold,
         )
 
@@ -999,7 +1062,7 @@ class TestHolonymicContractionAudit(unittest.TestCase):
 
 
 class TestHolonymicAssociativeReactivation(unittest.TestCase):
-    """New test suite dedicated to associative activation and manifestation (HAR-01 to HAR-10)."""
+    """Test suite dedicated to associative activation and manifestation (HAR-01 to HAR-10)."""
 
     def setUp(self) -> None:
         self.t1 = TraceNode(label="trace_A", depth=0.2, depth_scale=1.0)
@@ -1050,7 +1113,7 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
 
     def test_har_06_distinction_activation_vs_manifestation(self) -> None:
         """Trace can be activated without crossing manifestation threshold."""
-        # Trace B threshold is 0.5. Let's send a weak cue to trace A.
+        # Trace B threshold is 0.5. Send a weak cue to trace A.
         state = self.network.evaluate_reactivation(cues={"trace_A": 0.2}, propagation_steps=1)
         act_b = state.activation_of("trace_B")
         self.assertGreater(act_b, 0.0)
@@ -1064,11 +1127,13 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
         self.assertEqual(state.activation_of("trace_A"), 0.0)
         self.assertFalse(state.is_manifested("trace_A"))
 
-    def test_har_08_voluntary_retrieval_and_bidirectional_cueing(self) -> None:
-        """Voluntary drive activates traces independently or jointly with associative cues."""
-        state_vol = self.network.evaluate_reactivation(voluntary_retrieval={"trace_B": 0.9}, propagation_steps=0)
-        self.assertGreater(state_vol.activation_of("trace_B"), 0.0)
-        self.assertEqual(state_vol.activation_of("trace_A"), 0.0)
+    def test_har_08_voluntary_retrieval_is_separate_input_channel(self) -> None:
+        state = self.network.evaluate_reactivation(
+            voluntary_retrieval={"trace_B": 0.9},
+            propagation_steps=0,
+        )
+        self.assertGreater(state.activation_of("trace_B"), 0.0)
+        self.assertEqual(state.activation_of("trace_A"), 0.0)
 
     def test_har_09_subthreshold_insensitivity(self) -> None:
         """Traces receiving zero external drive and zero in-flow stay strictly unactivated."""
