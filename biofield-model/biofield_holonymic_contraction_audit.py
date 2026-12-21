@@ -93,6 +93,9 @@ class PiecewiseLogGradient:
     Each pair is (distance_start_m, gradient_per_m). The first start must
     be zero and starts must be strictly increasing. Gradients may change
     sign, allowing contraction, expansion, or mixed profiles.
+
+    The profile is piecewise constant; discontinuities at segment boundaries
+    are permitted by construction.
     """
     segments: Tuple[Tuple[float, float], ...]
 
@@ -149,11 +152,20 @@ def telemetry_cell_volume(
     profile: PiecewiseLogGradient,
     dimensions: int = 3,
 ) -> float:
-    """Isotropic telemetry-cell volume h(r)^dimensions."""
-    if not isinstance(dimensions, int) or dimensions < 1:
+    """Synthetic isotropic cell-volume proxy h(r)**dimensions.
+
+    This is a geometric discretization quantity, not a biological volume.
+    """
+    if isinstance(dimensions, bool) or not isinstance(dimensions, int) or dimensions < 1:
         raise ValueError("dimensions must be a positive integer")
     h = telemetry_resolution(distance_m, h0_m, profile)
-    return h ** dimensions
+    try:
+        volume = h ** dimensions
+    except OverflowError as exc:
+        raise ValueError("telemetry cell volume overflowed") from exc
+    if not math.isfinite(volume) or volume <= 0.0:
+        raise ValueError("telemetry cell volume became invalid")
+    return volume
 
 
 # ---------------------------------------------------------------------------
@@ -303,18 +315,21 @@ def decode_holonymic_code(code: str) -> HolonymicGraph:
 
 @dataclass(frozen=True)
 class EnergyProfile:
-    """Parameters for a synthetic, monotone non-increasing energy profile."""
+    """Parameters for a synthetic, monotone non-increasing energy profile.
+
+    The reference cell volume is derived as V0 = h0**dimensions inside
+    compute_energy_profile; it is not an independently tunable parameter.
+    Energy units are model units, not measured biological energy.
+    """
     initial_energy: float
     baseline_loss_per_m: float
     kappa0: float
-    initial_cell_volume: float
     beta: float = 1.0
 
     def __post_init__(self) -> None:
         require_nonnegative(self.initial_energy, "initial_energy")
         require_nonnegative(self.baseline_loss_per_m, "baseline_loss_per_m")
         require_nonnegative(self.kappa0, "kappa0")
-        require_positive(self.initial_cell_volume, "initial_cell_volume")
         require_nonnegative(self.beta, "beta")
 
 
@@ -323,17 +338,16 @@ def compute_energy_profile(
     profile: EnergyProfile,
     h0_m: float,
     granularity: PiecewiseLogGradient,
+    dimensions: int = 3,
 ) -> Tuple[Tuple[float, float, float], ...]:
-    """
-    Compute (distance, cell_volume, available_energy).
+    """Compute (distance, cell_volume, available_energy).
 
-    Energy loss is cumulative:
-      E(d) = E0 - integral_0^d [baseline_loss + kappa0 *
-             (cell_volume(u)/initial_cell_volume)^beta] du.
-
-    The integral is evaluated by the trapezoidal rule over the supplied
-    ordered distance samples. The result is clipped at zero.
+    E(d) = E0 - integral[baseline_loss + kappa0*(V(d)/V0)**beta] dd,
+    with V0 = h0**dimensions. The integral uses trapezoidal sampling and
+    available energy is clipped at zero. This is a synthetic model equation.
     """
+    if isinstance(dimensions, bool) or not isinstance(dimensions, int) or dimensions < 1:
+        raise ValueError("dimensions must be a positive integer")
     if not distances_m:
         raise ValueError("distances_m must not be empty")
     distances = [require_nonnegative(d, "distance") for d in distances_m]
@@ -342,17 +356,29 @@ def compute_energy_profile(
     if abs(distances[0]) > _EPS:
         raise ValueError("distances_m must start at 0")
 
+    h0_m = require_positive(h0_m, "h0_m")
+    try:
+        initial_cell_volume = h0_m ** dimensions
+    except OverflowError as exc:
+        raise ValueError("initial telemetry cell volume overflowed") from exc
+    if not math.isfinite(initial_cell_volume) or initial_cell_volume <= 0.0:
+        raise ValueError("initial telemetry cell volume became invalid")
+
     def rate(distance: float) -> Tuple[float, float]:
-        cell = telemetry_cell_volume(distance, h0_m, granularity)
-        ratio = cell / profile.initial_cell_volume
-        cost = profile.kappa0 * (ratio ** profile.beta)
+        cell = telemetry_cell_volume(distance, h0_m, granularity, dimensions)
+        ratio = cell / initial_cell_volume
+        try:
+            cost = profile.kappa0 * (ratio ** profile.beta)
+        except OverflowError as exc:
+            raise ValueError("marginal telemetry cost overflowed") from exc
+        if not math.isfinite(cost):
+            raise ValueError("marginal telemetry cost became invalid")
         return cell, profile.baseline_loss_per_m + cost
 
     energy = profile.initial_energy
     first_cell, previous_rate = rate(distances[0])
     rows: List[Tuple[float, float, float]] = [(distances[0], first_cell, energy)]
     previous_distance = distances[0]
-
     for distance in distances[1:]:
         cell, current_rate = rate(distance)
         delta = distance - previous_distance
@@ -387,6 +413,42 @@ def find_energy_limit(
             return distance
         previous_distance = distance
         previous_energy = energy
+    return None
+
+
+def find_energy_limit_interpolated(
+    profile_rows: Sequence[Tuple[float, float, float]],
+    minimum_energy: float = 0.0,
+) -> float | None:
+    """Linearly interpolate the first sampled energy-threshold crossing.
+
+    The entire sequence is validated before the crossing is returned. Returns
+    None when no sample reaches the threshold.
+    """
+    minimum_energy = require_nonnegative(minimum_energy, "minimum_energy")
+    if not profile_rows:
+        raise ValueError("profile_rows must not be empty")
+    rows = []
+    previous_distance = -math.inf
+    previous_energy = math.inf
+    for distance, _cell, energy in profile_rows:
+        distance = require_nonnegative(distance, "distance")
+        energy = require_nonnegative(energy, "energy")
+        if distance <= previous_distance:
+            raise ValueError("profile distances must be strictly increasing")
+        if energy > previous_energy + _EPS:
+            raise ValueError("energy profile must be monotone non-increasing")
+        rows.append((distance, energy))
+        previous_distance, previous_energy = distance, energy
+
+    if rows[0][1] <= minimum_energy:
+        return rows[0][0]
+    for (d0, e0), (d1, e1) in zip(rows, rows[1:]):
+        if e1 <= minimum_energy:
+            if abs(e1 - e0) <= _EPS:
+                return d1
+            fraction = (e0 - minimum_energy) / (e0 - e1)
+            return d0 + fraction * (d1 - d0)
     return None
 
 
@@ -519,13 +581,15 @@ def execute_full_biofield_audit() -> Dict[str, object]:
         initial_energy=20.0,
         baseline_loss_per_m=0.15,
         kappa0=0.08,
-        initial_cell_volume=1.0,
         beta=0.5,
     )
     energy_rows = compute_energy_profile(
         distances, energy, h0_m=1.0, granularity=granularity
     )
     energy_limit = find_energy_limit(energy_rows, minimum_energy=0.0)
+    energy_limit_interpolated = find_energy_limit_interpolated(
+        energy_rows, minimum_energy=0.0
+    )
 
     inner = RadialDomain(0.0, 0.8)
     outer = RadialDomain(0.55, 1.4)
@@ -538,6 +602,7 @@ def execute_full_biofield_audit() -> Dict[str, object]:
         ),
         "final_available_energy": energy_rows[-1][2],
         "energy_limit_m": energy_limit,
+        "energy_limit_interpolated_m": energy_limit_interpolated,
         "radial_overlap_length_m": radial_overlap_length(inner, outer),
         "radial_overlap_fraction": radial_overlap_fraction(inner, outer),
         "formation_energy": formation_energy(0.7, 1.0, 0.4),
@@ -559,7 +624,6 @@ class TestHolonymicContractionAudit(unittest.TestCase):
             initial_energy=10.0,
             baseline_loss_per_m=0.1,
             kappa0=0.05,
-            initial_cell_volume=1.0,
             beta=1.0,
         )
 
@@ -613,6 +677,13 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         )
         self.assertGreater(rows[-1][1], rows[0][1])
         self.assertLess(rows[-1][2], rows[0][2])
+        h0 = 1.0
+        v0 = h0 ** 3
+        marginal_costs = [
+            self.energy_profile.kappa0 * ((row[1] / v0) ** self.energy_profile.beta)
+            for row in rows
+        ]
+        self.assertTrue(all(b >= a - _EPS for a, b in zip(marginal_costs, marginal_costs[1:])))
 
     # HCT-08 — energy remains nonnegative and monotone non-increasing.
     def test_hct_08_energy_nonnegative_and_monotone(self) -> None:
@@ -661,6 +732,75 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         self.assertTrue(all(b < a for a, b in zip(values, values[1:])))
         self.assertGreaterEqual(values[-1], 0.25)
         self.assertLess(values[-1] - 0.25, values[0] - 0.25)
+
+
+    def test_constant_gradient_exact_solution(self) -> None:
+        profile = PiecewiseLogGradient(((0.0, 0.4),))
+        self.assertAlmostEqual(
+            telemetry_resolution(1.5, 2.0, profile),
+            2.0 * math.exp(0.4 * 1.5),
+            places=12,
+        )
+
+    def test_zero_gradient_preserves_resolution(self) -> None:
+        profile = PiecewiseLogGradient(((0.0, 0.0),))
+        for distance in (0.0, 0.5, 1.0, 10.0):
+            self.assertAlmostEqual(telemetry_resolution(distance, 0.25, profile), 0.25)
+
+    def test_cell_volume_is_resolution_to_dimension(self) -> None:
+        profile = PiecewiseLogGradient(((0.0, 0.2),))
+        h = telemetry_resolution(0.75, 1.4, profile)
+        self.assertAlmostEqual(telemetry_cell_volume(0.75, 1.4, profile, 3), h ** 3)
+
+    def test_dimensions_reject_boolean(self) -> None:
+        with self.assertRaises(ValueError):
+            telemetry_cell_volume(0.0, 1.0, self.profile, True)
+
+    def test_interpolated_energy_limit(self) -> None:
+        rows = ((0.0, 1.0, 10.0), (2.0, 1.0, 6.0), (4.0, 1.0, 2.0))
+        self.assertAlmostEqual(find_energy_limit_interpolated(rows, 4.0), 3.0)
+        self.assertEqual(find_energy_limit(rows, 4.0), 4.0)
+
+    def test_interpolated_limit_validates_rows_after_crossing(self) -> None:
+        rows = ((0.0, 1.0, 10.0), (1.0, 1.0, 0.0), (0.5, 1.0, 0.0))
+        with self.assertRaises(ValueError):
+            find_energy_limit_interpolated(rows, 0.0)
+
+    def test_energy_reference_volume_matches_h0_power(self) -> None:
+        profile = EnergyProfile(5.0, 0.1, 0.2, 1.0)
+        rows = compute_energy_profile(
+            (0.0, 0.5), profile, 2.0,
+            PiecewiseLogGradient(((0.0, 0.0),)), dimensions=3,
+        )
+        self.assertAlmostEqual(rows[0][1], 8.0)
+
+    def test_reactivation_approaches_minimum(self) -> None:
+        value = reactivation_energy(1.0, 0.35, 2.0, 10_000_000, 0.2)
+        self.assertGreaterEqual(value, 0.35)
+        self.assertAlmostEqual(value, 0.35, places=5)
+
+    def test_identical_radial_domains_have_full_overlap(self) -> None:
+        domain = RadialDomain(0.2, 1.1)
+        self.assertAlmostEqual(radial_overlap_length(domain, domain), domain.length_m)
+        self.assertAlmostEqual(radial_overlap_fraction(domain, domain), 1.0)
+
+    def test_adjacent_radial_domains_have_zero_overlap(self) -> None:
+        self.assertEqual(
+            radial_overlap_length(RadialDomain(0.0, 1.0), RadialDomain(1.0, 2.0)),
+            0.0,
+        )
+
+    def test_energy_clips_at_zero(self) -> None:
+        profile = EnergyProfile(0.01, 10.0, 0.0, 1.0)
+        rows = compute_energy_profile(
+            (0.0, 1.0), profile, 1.0,
+            PiecewiseLogGradient(((0.0, 0.0),)),
+        )
+        self.assertEqual(rows[-1][2], 0.0)
+
+    def test_zero_contraction_rate_is_identity(self) -> None:
+        initial = (1.5, 2.5, 3.5)
+        self.assertEqual(contracted_scales(initial, 5.0, 0.0), initial)
 
 
 def main() -> None:
