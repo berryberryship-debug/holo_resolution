@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL
-AUDIT DE RELATION BIOLOGIQUE — VERSION 4.2
+AUDIT DE RELATION BIOLOGIQUE — VERSION 4.3
 
 Auteur : Xioranne Lessard
 Laboratoire : Axiomes Base Labs
@@ -36,6 +36,42 @@ CORRECTIFS v4.2 (restauration)
 13. Correction de test_42 (pente BRS = 5 ms/mmHg, pas 10 —
     erreur d'arithmétique en v4.0).
 
+CORRECTIFS v4.3 (audit statique v4.2)
+-------------------------------------
+14. Suppression du double collage en fin de fichier.
+15. generate_realistic_physiology() : sauvegarde de l'historique
+    resp_phases[] pour injecter une vraie RSA dans nn_ms.
+16. respiratory_sinus_arrhythmia() : dépaquetage corrigé
+    (coherence, freqs) et coherence_peak_hz retourné comme scalaire
+    Optional[float] correspondant au pic dans HRV_HF_BAND.
+17. detrend_smoothness_priors() : résolution exacte O(n) par
+    factorisation pentadiagonale LDL^T et retour du résidu
+    stationnaire (y - z) au lieu de la tendance lisse z.
+18. eda_metrics() reçoit désormais tonic + phasic dans
+    run_synthetic_demo() et analyze_synchronized_windows().
+19. welch_psd() et _magnitude_squared_coherence() : axe fréquentiel
+    calculé sur n_fft (puissance de 2 après zéro-padding sans NumPy),
+    validation stricte de nperseg/noverlap >= 0 et mise à l'échelle
+    one-sided correcte pour nperseg impair.
+20. _sample_entropy() : comptage homogène (n - m) selon Richman et
+    Moorman (2000) ; retourne None si A == 0 (plus de log négatif).
+21. build_nn_series() : _require_bool() sur auto_correct_ectopic et
+    corrected_ectopic_count aligné sur les remplacements réels.
+22. analyze_common_lag_coupling() : symétrie avec per-modality
+    (lève NonEstimableError si tous les signaux sont constants et
+    favorise le décalage le plus proche de 0 en cas d'égalité).
+23. compare_lag_analyses() : verdict dépendant de la significativité
+    statistique ("not_significant" lorsque ni per-modality ni
+    common-lag n'atteignent alpha).
+24. Robustesse : make_regular_grid() sans perte du point final par
+    arrondi flottant ; lowpass_moving_average() sans x[-0:] ;
+    hrv_time_domain() rejette NN <= 0 ; synchronize_physiology()
+    rejette SBP partiel ; baroreflex_sequences() exige min_length >= 3
+    (blocs non chevauchants documentés) ; validate_metadata() rejette
+    None et NaN/Inf ; signal_quality_index() gère les moyennes
+    négatives et met à l'échelle via un CV heuristique de 5 %.
+25. test_06 renforcé + 17 tests de régression v4.3 ajoutés.
+
 DISTINCTION DES INDICES
 -----------------------
 phi_k = r_k ** 2
@@ -54,13 +90,18 @@ LIMITES
 -------
 - Pas de détection R-wave dans l'ECG brut.
 - Décomposition EDA approximative (filtre passe-bas).
-- Interpolation ≠ physiologie manquante.
-- Données synthétiques → aucune validation biologique.
+- Interpolation != physiologie manquante.
+- Données synthétiques -> aucune validation biologique.
 - Substituts circulaires non calibrés sous autocorrélation.
-- BRS par séquences = approximation.
+- Plancher de p-value lié à DEFAULT_LAG_NULL_MAX = 199 (1/200 = 0,005),
+  contraignant après correction Benjamini-Hochberg sur de nombreux tests.
+- BRS par séquences = approximation (blocs non chevauchants ici).
 - EDA tonique/phasique ne sont pas deux systèmes indépendants.
-- HRV fréquentiel en fenêtre 30 s = exploratoire.
-- Validation biologique ≠ validation clinique.
+- HRV fréquentiel en fenêtre 30 s = exploratoire (résolution ~0,0625 Hz).
+- HRV temporel/non-linéaire en fenêtres synchronisées : appliqué à une
+  série NN rééchantillonnée à 4 Hz (exploratoire seulement ; utiliser
+  les intervalles battement-par-battement bruts pour l'analyse standard).
+- Validation biologique != validation clinique.
 
 Dépendances : stdlib Python + numpy (optionnel).
 """
@@ -87,7 +128,7 @@ except ImportError:  # pragma: no cover
 # PARAMÈTRES
 # ===========================================================================
 
-VERSION = "4.2"
+VERSION = "4.3"
 
 EPSILON = 1e-12
 
@@ -211,7 +252,7 @@ def validate_positive_number(value: float, name: str) -> float:
     except (TypeError, ValueError, OverflowError) as exc:
         raise InvalidSignalError(f"{name} doit être numérique.") from exc
 
-    if not math.isfinite(number) or number <= 0:
+    if isinstance(value, bool) or not math.isfinite(number) or number <= 0:
         raise InvalidSignalError(f"{name} doit être fini et positif.")
 
     return number
@@ -297,7 +338,15 @@ def percentile(values: Sequence[float], q: float) -> float:
     if not values:
         raise InsufficientDataError("Quantile vide.")
 
-    if not 0.0 <= q <= 1.0:
+    if isinstance(q, bool):
+        raise InvalidSignalError("q doit être numérique dans [0, 1].")
+
+    try:
+        q_val = float(q)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidSignalError("q doit être numérique.") from exc
+
+    if not math.isfinite(q_val) or not 0.0 <= q_val <= 1.0:
         raise InvalidSignalError("q doit être dans [0, 1].")
 
     ordered = sorted(values)
@@ -306,7 +355,7 @@ def percentile(values: Sequence[float], q: float) -> float:
     if n == 1:
         return ordered[0]
 
-    position = q * (n - 1)
+    position = q_val * (n - 1)
     lower = int(math.floor(position))
     upper = int(math.ceil(position))
 
@@ -388,8 +437,11 @@ def benjamini_hochberg(
         raise InsufficientDataError("Liste de p vide.")
 
     for value in p:
-        if not 0.0 <= value <= 1.0:
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
             raise InvalidSignalError("Chaque p doit être dans [0, 1].")
+
+    if isinstance(alpha, bool):
+        raise InvalidSignalError("alpha doit être numérique.")
 
     try:
         alpha = float(alpha)
@@ -437,7 +489,7 @@ def _next_power_of_two(n: int) -> int:
 
 
 def fft_naive(values: Sequence[float]) -> List[complex]:
-    """DFT naïve O(n²). Tests uniquement."""
+    """DFT naïve O(n^2). Tests uniquement."""
     n = len(values)
     result = []
     for k in range(n):
@@ -503,15 +555,15 @@ def welch_psd(
     """Densité spectrale de puissance par Welch."""
     x = validate_vector(values, "values", 4)
     sampling_hz = validate_positive_number(sampling_hz, "sampling_hz")
-
-    if nperseg < 4:
-        raise InvalidSignalError("nperseg doit être >= 4.")
+    nperseg = _require_int(nperseg, "nperseg", minimum=4)
 
     if nperseg > len(x):
         nperseg = len(x)
 
     if noverlap is None:
         noverlap = nperseg // 2
+    else:
+        noverlap = _require_int(noverlap, "noverlap", minimum=0)
 
     if noverlap >= nperseg:
         raise InvalidSignalError("noverlap doit être < nperseg.")
@@ -523,6 +575,7 @@ def welch_psd(
     if window_power <= EPSILON:
         raise InvalidSignalError("Fenêtre dégénérée.")
 
+    n_fft = nperseg if _HAS_NUMPY else _next_power_of_two(nperseg)
     n_segments = 0
     accumulator = None
 
@@ -541,7 +594,7 @@ def welch_psd(
             power = spectrum.real ** 2 + spectrum.imag ** 2
         else:
             spectrum = fft_cooley_tukey(windowed)
-            half = nperseg // 2 + 1
+            half = n_fft // 2 + 1
             power = [abs(spectrum[i]) ** 2 for i in range(half)]
 
         if accumulator is None:
@@ -565,10 +618,11 @@ def welch_psd(
     ]
 
     if n_freq > 2:
-        for i in range(1, n_freq - 1):
+        upper = n_freq - 1 if (n_fft % 2 == 0) else n_freq
+        for i in range(1, upper):
             psd[i] *= 2.0
 
-    freqs = [i * sampling_hz / nperseg for i in range(n_freq)]
+    freqs = [i * sampling_hz / n_fft for i in range(n_freq)]
     return freqs, psd
 
 
@@ -620,20 +674,17 @@ def lowpass_moving_average(
     """Filtre passe-bas par moyenne glissante centrée."""
     x = validate_vector(values, "values", 1)
     n = len(x)
-
-    if window_samples < 1:
-        raise InvalidSignalError("Fenêtre invalide.")
+    window_samples = _require_int(window_samples, "window_samples", minimum=1)
 
     if window_samples > n:
         window_samples = n
 
     half = window_samples // 2
+    right_len = window_samples - half - 1
 
-    padded = (
-        list(reversed(x[:half]))
-        + list(x)
-        + list(reversed(x[-(window_samples - half - 1):]))
-    )
+    left_pad = list(reversed(x[:half])) if half > 0 else []
+    right_pad = list(reversed(x[-right_len:])) if right_len > 0 else []
+    padded = left_pad + list(x) + right_pad
 
     result = []
 
@@ -649,51 +700,101 @@ def detrend_smoothness_priors(
     values: Sequence[float],
     lambda_: float = 500.0,
 ) -> List[float]:
-    """Détrending par smoothness priors (Tarvainen 2002)."""
+    """
+    Détrending par smoothness priors (Tarvainen et al., 2002).
+
+    Résout exactement (I + lambda^2 D2^T D2) z = y en O(n) via
+    factorisation LDL^T pentadiagonale et retourne le résidu
+    stationnaire (y - z), pas la tendance lisse z.
+    """
     _require_numpy()
 
-    y = np.asarray(values, dtype=float)
+    y_list = validate_vector(values, "values", 1)
+
+    if isinstance(lambda_, bool):
+        raise InvalidSignalError("lambda_ doit être numérique.")
+
+    try:
+        lam = float(lambda_)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidSignalError("lambda_ doit être numérique.") from exc
+
+    if not math.isfinite(lam) or lam < 0.0:
+        raise InvalidSignalError("lambda_ doit être fini et >= 0.")
+
+    y = np.asarray(y_list, dtype=float)
     n = len(y)
 
     if n < 5:
-        return list(values)
+        return y.tolist()
 
-    def matvec(z: np.ndarray) -> np.ndarray:
-        d2 = z[:-2] - 2.0 * z[1:-1] + z[2:]
-        result = np.zeros(n, dtype=float)
-        result[:-2] += d2
-        result[1:-1] -= 2.0 * d2
-        result[2:] += d2
-        return z + (lambda_ ** 2) * result
+    if lam == 0.0:
+        return [0.0] * n
 
-    z = y.copy()
-    r = y - matvec(z)
-    p = r.copy()
-    rs_old = float(np.dot(r, r))
+    lam2 = lam * lam
 
-    for _ in range(min(n, 200)):
-        if rs_old < 1e-12:
-            break
+    a = np.full(n, 1.0 + 6.0 * lam2, dtype=float)
+    a[0] = 1.0 + lam2
+    a[1] = 1.0 + 5.0 * lam2
+    a[n - 2] = 1.0 + 5.0 * lam2
+    a[n - 1] = 1.0 + lam2
 
-        Ap = matvec(p)
-        denom = float(np.dot(p, Ap))
+    b = np.full(n - 1, -4.0 * lam2, dtype=float)
+    b[0] = -2.0 * lam2
+    b[n - 2] = -2.0 * lam2
 
-        if abs(denom) < 1e-20:
-            break
+    c = np.full(n - 2, lam2, dtype=float)
 
-        alpha = rs_old / denom
-        z = z + alpha * p
-        r = r - alpha * Ap
-        rs_new = float(np.dot(r, r))
+    d = np.zeros(n, dtype=float)
+    l1 = np.zeros(n, dtype=float)
+    l2 = np.zeros(n, dtype=float)
 
-        if math.sqrt(rs_new) < 1e-9:
-            break
+    for i in range(n):
+        l2_i = 0.0
+        if i >= 2:
+            l2_i = c[i - 2] / d[i - 2]
+            l2[i] = l2_i
 
-        beta = rs_new / rs_old
-        p = r + beta * p
-        rs_old = rs_new
+        l1_i = 0.0
+        if i >= 1:
+            prev_term = l2_i * d[i - 2] * l1[i - 1] if i >= 2 else 0.0
+            l1_i = (b[i - 1] - prev_term) / d[i - 1]
+            l1[i] = l1_i
 
-    return z.tolist()
+        diag = a[i]
+        if i >= 1:
+            diag -= l1_i * l1_i * d[i - 1]
+        if i >= 2:
+            diag -= l2_i * l2_i * d[i - 2]
+
+        if not math.isfinite(diag) or diag <= EPSILON:
+            raise NonEstimableError(
+                "Système smoothness priors mal conditionné."
+            )
+
+        d[i] = diag
+
+    w = np.zeros(n, dtype=float)
+    for i in range(n):
+        val = y[i]
+        if i >= 1:
+            val -= l1[i] * w[i - 1]
+        if i >= 2:
+            val -= l2[i] * w[i - 2]
+        w[i] = val
+
+    u = w / d
+
+    z = np.zeros(n, dtype=float)
+    for i in range(n - 1, -1, -1):
+        val = u[i]
+        if i + 1 < n:
+            val -= l1[i + 1] * z[i + 1]
+        if i + 2 < n:
+            val -= l2[i + 2] * z[i + 2]
+        z[i] = val
+
+    return (y - z).tolist()
 
 
 # ===========================================================================
@@ -753,6 +854,9 @@ def build_nn_series(
     auto_correct_ectopic: bool = False,
 ) -> NNSeries:
     """Construit les intervalles NN (labels alignés sur retenus)."""
+    auto_correct_ectopic = _require_bool(
+        auto_correct_ectopic, "auto_correct_ectopic"
+    )
     r_times = validate_times(
         r_peak_times_seconds, "r_peak_times_seconds"
     )
@@ -789,7 +893,6 @@ def build_nn_series(
     retained_times = []
     retained_values = []
     retained_labels = []
-    corrected_count = 0
 
     for time_value, rr, label in zip(rr_times, rr_values, rr_labels):
         if label == "normal":
@@ -802,21 +905,24 @@ def build_nn_series(
             retained_times.append(time_value)
             retained_values.append(rr)
             retained_labels.append(label)
-            corrected_count += 1
 
     if len(retained_values) < 2:
         raise InsufficientDataError(
             "Moins de deux intervalles NN retenus."
         )
 
+    corrected_count = 0
     if auto_correct_ectopic and len(retained_values) >= 5:
         flagged = detect_ectopic_malik(retained_values)
         corrected = list(retained_values)
         for i, is_ectopic in enumerate(flagged):
             if is_ectopic and 0 < i < len(retained_values) - 1:
-                corrected[i] = (
+                replacement = (
                     retained_values[i - 1] + retained_values[i + 1]
                 ) / 2.0
+                if replacement != retained_values[i]:
+                    corrected[i] = replacement
+                    corrected_count += 1
         retained_values = corrected
 
     gaps = [
@@ -921,8 +1027,14 @@ def make_regular_grid(
         raise InvalidSignalError("Intervalle temporel invalide.")
 
     step = 1.0 / sampling_hz
-    count = int(math.floor((end - start) / step)) + 1
-    return [start + index * step for index in range(count)]
+    tol = 1e-9 * max(1.0, abs(end - start))
+    count = int(math.floor((end - start) * sampling_hz + 1e-9)) + 1
+    grid = [start + index * step for index in range(count)]
+
+    while grid and grid[-1] > end + tol:
+        grid.pop()
+
+    return grid
 
 
 # ===========================================================================
@@ -947,6 +1059,11 @@ class HRVTimeDomain:
 def hrv_time_domain(nn_values_ms: Sequence[float]) -> HRVTimeDomain:
     """Indices HRV temporels (Task Force ESC/NASPE 1996)."""
     nn = validate_vector(nn_values_ms, "nn_values_ms", 2)
+
+    if any(value <= 0.0 for value in nn):
+        raise InvalidSignalError(
+            "Les intervalles NN doivent être strictement positifs."
+        )
 
     nn_mean = mean(nn)
     sdnn = std(nn)
@@ -1161,6 +1278,7 @@ def _sample_entropy(
     m: int = 2,
     r_fraction: float = 0.2,
 ) -> Optional[float]:
+    """Entropie d'échantillon (Richman & Moorman, 2000)."""
     n = len(values)
     if n < m + 2:
         return None
@@ -1170,11 +1288,12 @@ def _sample_entropy(
         return None
 
     r = r_fraction * sd
+    n_templates = n - m
 
     def count_matches(length: int) -> int:
         count = 0
-        for i in range(n - length + 1):
-            for j in range(i + 1, n - length + 1):
+        for i in range(n_templates):
+            for j in range(i + 1, n_templates):
                 match = True
                 for k in range(length):
                     if abs(values[i + k] - values[j + k]) > r:
@@ -1184,13 +1303,15 @@ def _sample_entropy(
                     count += 1
         return count
 
-    A = count_matches(m + 1)
     B = count_matches(m)
-
     if B == 0:
         return None
 
-    return -math.log(A / B) if A > 0 else math.log(2 * (m + 1) / n)
+    A = count_matches(m + 1)
+    if A == 0:
+        return None
+
+    return -math.log(A / B)
 
 
 def _dfa(
@@ -1601,6 +1722,32 @@ def baroreflex_sequences(
     min_length: int = 3,
     correlation_threshold: float = 0.8,
 ) -> BaroreflexResult:
+    """
+    Sensibilité baroréflexe par séquences non chevauchantes.
+
+    Après chaque séquence valide, l'indice avance de min_length
+    (blocs disjoints ; les derniers battements résiduels d'une rampe
+    continue peuvent donc rester non exploités).
+    """
+    min_length = _require_int(min_length, "min_length", minimum=3)
+
+    if isinstance(correlation_threshold, bool):
+        raise InvalidSignalError(
+            "correlation_threshold doit être numérique."
+        )
+
+    try:
+        corr_thr = float(correlation_threshold)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidSignalError(
+            "correlation_threshold doit être numérique."
+        ) from exc
+
+    if not math.isfinite(corr_thr) or not 0.0 <= corr_thr <= 1.0:
+        raise InvalidSignalError(
+            "correlation_threshold doit être dans [0, 1]."
+        )
+
     if len(sbp_values) != len(ibi_values_ms):
         raise InvalidSignalError(
             "SBP et IBI de longueurs différentes."
@@ -1652,7 +1799,7 @@ def baroreflex_sequences(
             i += 1
             continue
 
-        if abs(r) < correlation_threshold:
+        if abs(r) < corr_thr:
             i += 1
             continue
 
@@ -1748,18 +1895,18 @@ def respiratory_sinus_arrhythmia(
             coherence_peak_hz=None,
         )
 
-    freqs, psd_nn = welch_psd(
+    freqs_nn, psd_nn = welch_psd(
         nn_centered, sampling_hz=sampling_hz, nperseg=nperseg
     )
-    _, psd_resp = welch_psd(
+    freqs_resp, psd_resp = welch_psd(
         resp_centered, sampling_hz=sampling_hz, nperseg=nperseg
     )
 
     hf_power = band_power(
-        freqs, psd_nn, HRV_HF_BAND[0], HRV_HF_BAND[1]
+        freqs_nn, psd_nn, HRV_HF_BAND[0], HRV_HF_BAND[1]
     )
     resp_band_power = band_power(
-        freqs, psd_resp, RESPIRATION_MIN_HZ, RESPIRATION_MAX_HZ
+        freqs_resp, psd_resp, RESPIRATION_MIN_HZ, RESPIRATION_MAX_HZ
     )
 
     hf_ln = math.log(hf_power) if hf_power > EPSILON else None
@@ -1767,25 +1914,28 @@ def respiratory_sinus_arrhythmia(
         math.sqrt(2.0 * hf_power) if hf_power > EPSILON else None
     )
 
-    coherence, peak_hz = _magnitude_squared_coherence(
+    coherence, freqs = _magnitude_squared_coherence(
         nn_centered, resp_centered, sampling_hz, nperseg
     )
 
     peak_coherence = None
-    if coherence is not None and peak_hz is not None:
+    peak_coherence_hz = None
+    if coherence is not None and freqs is not None:
         in_band = [
-            c for f, c in zip(coherence, peak_hz)
+            (c, f) for f, c in zip(freqs, coherence)
             if HRV_HF_BAND[0] <= f <= HRV_HF_BAND[1]
         ]
         if in_band:
-            peak_coherence = max(in_band)
+            peak_coherence, peak_coherence_hz = max(
+                in_band, key=lambda pair: pair[0]
+            )
 
     return RSAMetrics(
         amplitude_ms=amplitude,
         hf_power_ln=hf_ln,
         respiratory_band_power=resp_band_power,
         coherence_peak=peak_coherence,
-        coherence_peak_hz=peak_hz,
+        coherence_peak_hz=peak_coherence_hz,
     )
 
 
@@ -1799,13 +1949,14 @@ def _magnitude_squared_coherence(
     if len(y) != n or n < nperseg:
         return (None, None)
 
-    step = nperseg // 2
+    step = max(1, nperseg // 2)
     window = _hann_window(nperseg)
     window_power = math.fsum(w * w for w in window)
 
     if window_power <= EPSILON:
         return (None, None)
 
+    n_fft = nperseg if _HAS_NUMPY else _next_power_of_two(nperseg)
     sxx = None
     syy = None
     sxy_re = None
@@ -1833,7 +1984,7 @@ def _magnitude_squared_coherence(
         else:
             X = fft_cooley_tukey(xw)
             Y = fft_cooley_tukey(yw)
-            half = nperseg // 2 + 1
+            half = n_fft // 2 + 1
             sxx_seg = [abs(X[i]) ** 2 for i in range(half)]
             syy_seg = [abs(Y[i]) ** 2 for i in range(half)]
             sxy_seg_re = [
@@ -1872,7 +2023,7 @@ def _magnitude_squared_coherence(
             mag_sq = sxy_re[i] ** 2 + sxy_im[i] ** 2
             coherence.append(min(1.0, mag_sq / denom))
 
-    freqs = [i * sampling_hz / nperseg for i in range(len(coherence))]
+    freqs = [i * sampling_hz / n_fft for i in range(len(coherence))]
     return (coherence, freqs)
 
 
@@ -1917,6 +2068,11 @@ def synchronize_physiology(
     if len(et) != len(tonic) or len(et) != len(phasic):
         raise InvalidSignalError("Temps et séries EDA incompatibles.")
 
+    if (sbp_times is None) != (sbp_values is None):
+        raise InvalidSignalError(
+            "sbp_times et sbp_values doivent être fournis ensemble."
+        )
+
     sampling_hz = validate_positive_number(sampling_hz, "sampling_hz")
     max_gap_seconds = validate_positive_number(
         max_gap_seconds, "max_gap_seconds"
@@ -1926,6 +2082,8 @@ def synchronize_physiology(
     end = min(nn.times[-1], rt[-1], et[-1])
 
     sbp_grid = None
+    st: List[float] = []
+    sv: List[float] = []
     if sbp_times is not None and sbp_values is not None:
         st = validate_times(sbp_times, "sbp_times")
         sv = validate_vector(sbp_values, "sbp_values")
@@ -2051,22 +2209,28 @@ def signal_quality_index(
     values: Sequence[float],
     name: str,
 ) -> SignalQualityIndex:
+    """
+    Indice de qualité heuristique.
+
+    variance_ratio compare la variance observée à un seuil de
+    référence basé sur un coefficient de variation de 5 % autour de
+    |moyenne| (ou variance 1.0 si la moyenne est quasi nulle).
+    """
     if not values:
         raise InsufficientDataError("Signal vide.")
 
     n = len(values)
     numeric = []
-    missing = 0
 
     for value in values:
+        if isinstance(value, bool):
+            continue
         try:
             v = float(value)
             if math.isfinite(v):
                 numeric.append(v)
-            else:
-                missing += 1
-        except (TypeError, ValueError):
-            missing += 1
+        except (TypeError, ValueError, OverflowError):
+            continue
 
     completeness = len(numeric) / n
 
@@ -2080,9 +2244,9 @@ def signal_quality_index(
         )
 
     v = variance(numeric)
-    mean_val = mean(numeric)
-    expected_var = (mean_val ** 2) if mean_val > EPSILON else 1.0
-    variance_ratio = min(1.0, v / (expected_var * 4.0))
+    mean_abs = abs(mean(numeric))
+    expected_var = (0.05 * mean_abs) ** 2 if mean_abs > EPSILON else 1.0
+    variance_ratio = min(1.0, v / expected_var)
 
     min_v = min(numeric)
     max_v = max(numeric)
@@ -2134,8 +2298,18 @@ def analyze_synchronized_windows(
     window_seconds: float = DEFAULT_WINDOW_SECONDS,
     compute_full_audit: bool = True,
 ) -> List[WindowResult]:
+    """
+    Découpe et audite les séries synchronisées par fenêtres fixes.
+
+    Note : data.nn_ms est rééchantillonné sur une grille régulière.
+    Les métriques temporelles/non-linéaires (RMSSD, pNN50, SD1/SD2,
+    DFA, SampEn) y sont donc purement exploratoires.
+    """
     window_seconds = validate_positive_number(
         window_seconds, "window_seconds"
+    )
+    compute_full_audit = _require_bool(
+        compute_full_audit, "compute_full_audit"
     )
 
     samples_per_window = int(
@@ -2160,6 +2334,7 @@ def analyze_synchronized_windows(
         respiration = data.respiration[start_index:end_index]
         tonic = data.eda_tonic[start_index:end_index]
         phasic = data.eda_phasic[start_index:end_index]
+        eda_full = [t + p for t, p in zip(tonic, phasic)]
 
         try:
             coupling = compute_coupling(
@@ -2178,7 +2353,11 @@ def analyze_synchronized_windows(
             if compute_full_audit:
                 try:
                     hrv_time = hrv_time_domain(nn)
-                except (InsufficientDataError, ZeroVarianceError):
+                except (
+                    InsufficientDataError,
+                    ZeroVarianceError,
+                    InvalidSignalError,
+                ):
                     pass
 
                 try:
@@ -2200,7 +2379,7 @@ def analyze_synchronized_windows(
 
                 try:
                     eda_metrics_result = eda_metrics(
-                        tonic, data.sampling_hz
+                        eda_full, data.sampling_hz
                     )
                 except (InsufficientDataError, ZeroVarianceError):
                     pass
@@ -2338,6 +2517,9 @@ def analyze_lagged_coupling(
     """Recherche le meilleur décalage PROPRE à chaque modalité."""
     _require_int(max_lag, "max_lag", minimum=0)
 
+    if isinstance(alpha, bool):
+        raise InvalidSignalError("alpha doit être numérique.")
+
     try:
         alpha = float(alpha)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -2473,6 +2655,9 @@ def analyze_common_lag_coupling(
     """Recherche un décalage UNIQUE, commun à toutes les modalités."""
     _require_int(max_lag, "max_lag", minimum=0)
 
+    if isinstance(alpha, bool):
+        raise InvalidSignalError("alpha doit être numérique.")
+
     try:
         alpha = float(alpha)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -2501,10 +2686,13 @@ def analyze_common_lag_coupling(
     if n < max(1200, 29 * (2 * L + 1)):
         raise InvalidSignalError("Série trop courte pour ce test.")
 
+    ordered_lags = sorted(range(-L, L + 1), key=lambda v: (abs(v), v))
+
     def phi_at_lag(lag, sigs, ref_values):
         core = ref_values[L:n - L]
         total = 0.0
         correlations = []
+        estimable_count = 0
         for signal in sigs:
             segment = signal[L + lag:n - L + lag]
             try:
@@ -2512,16 +2700,19 @@ def analyze_common_lag_coupling(
             except ZeroVarianceError:
                 correlations.append(0.0)
                 continue
+            estimable_count += 1
             correlations.append(r)
             total += r * r
-        return total, correlations
+        return total, correlations, estimable_count
 
     best_lag = 0
     best_phi = -1.0
     best_correlations: List[float] = []
 
-    for lag in range(-L, L + 1):
-        phi, corrs = phi_at_lag(lag, validated_signals, ref)
+    for lag in ordered_lags:
+        phi, corrs, estimable_count = phi_at_lag(lag, validated_signals, ref)
+        if estimable_count == 0:
+            continue
         if phi > best_phi:
             best_phi = phi
             best_lag = lag
@@ -2543,14 +2734,16 @@ def analyze_common_lag_coupling(
     null = []
     for shift in shifts:
         shifted_ref = circular_shift(ref, shift)
-        try:
-            null_phi = max(
-                phi_at_lag(lag, validated_signals, shifted_ref)[0]
-                for lag in range(-L, L + 1)
+        candidates = []
+        for lag in ordered_lags:
+            phi_val, _, estimable_count = phi_at_lag(
+                lag, validated_signals, shifted_ref
             )
-        except (NonEstimableError, ZeroVarianceError):
+            if estimable_count > 0:
+                candidates.append(phi_val)
+        if not candidates:
             continue
-        null.append(null_phi)
+        null.append(max(candidates))
 
     if not null:
         raise NonEstimableError("Aucun substitut circulaire estimable.")
@@ -2621,8 +2814,12 @@ def compare_lag_analyses(
     if per_mod["phi"] > 0.0:
         ratio = common["phi"] / per_mod["phi"]
 
+    both_significant = bool(per_mod["significant"] and common["significant"])
+
     if ratio is None:
         interpretation = "not_estimable"
+    elif not per_mod["significant"] and not common["significant"]:
+        interpretation = "not_significant"
     elif ratio > 0.85:
         interpretation = "modalities_temporally_aligned"
     elif ratio > 0.5:
@@ -2634,6 +2831,7 @@ def compare_lag_analyses(
         "per_modality": per_mod,
         "common_lag": common,
         "coherence_ratio": ratio,
+        "both_significant": both_significant,
         "interpretation": interpretation,
     }
 
@@ -2661,6 +2859,9 @@ def block_bootstrap_correlation_interval(
 
     if block_size > len(x_values):
         raise InvalidSignalError("Taille de bloc invalide.")
+
+    if isinstance(confidence, bool):
+        raise InvalidSignalError("confidence doit être numérique.")
 
     try:
         confidence = float(confidence)
@@ -2820,7 +3021,7 @@ def validate_metadata(metadata: AcquisitionMetadata) -> None:
         metadata.posture,
     )
 
-    if any(not str(value).strip() for value in required):
+    if any(value is None or not str(value).strip() for value in required):
         raise InvalidSignalError("Métadonnées obligatoires manquantes.")
 
     frequencies = (
@@ -2838,7 +3039,13 @@ def validate_metadata(metadata: AcquisitionMetadata) -> None:
         )
 
     if metadata.age_years is not None:
-        if metadata.age_years < 0 or metadata.age_years > 130:
+        if isinstance(metadata.age_years, bool):
+            raise InvalidSignalError("Âge invalide (booléen).")
+        try:
+            age = float(metadata.age_years)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidSignalError("Âge non numérique.") from exc
+        if not math.isfinite(age) or age < 0.0 or age > 130.0:
             raise InvalidSignalError("Âge hors domaine physiologique.")
 
     _require_bool(metadata.movement_recorded, "movement_recorded")
@@ -2937,6 +3144,7 @@ def generate_realistic_physiology(
     resp_freq_base = 0.25
     resp_freq_slow = 0.02
     respiration = []
+    resp_phases = []
     resp_phase = 0.0
 
     for i in range(n):
@@ -2950,13 +3158,14 @@ def generate_realistic_physiology(
             + rng.gauss(0.0, 0.1)
         )
         respiration.append(value)
+        resp_phases.append(resp_phase)
 
     nn = []
     lf_phase = 0.0
 
     for i in range(n):
         lf_phase += 2.0 * math.pi * 0.1 / sampling_hz
-        rs = 40.0 * math.sin(resp_phase)
+        rs = 40.0 * math.sin(resp_phases[i])
         lf = 30.0 * math.sin(lf_phase)
         noise = rng.gauss(0.0, 15.0)
         nn.append(850.0 + rs + lf + noise)
@@ -3023,6 +3232,7 @@ def run_synthetic_demo() -> Dict[str, object]:
     resp = physiology["respiration"]
     tonic = physiology["eda_tonic"]
     phasic = physiology["eda_phasic"]
+    eda_full = [t + p for t, p in zip(tonic, phasic)]
     sbp = physiology["sbp_mmhg"]
     fs = physiology["sampling_hz"]
 
@@ -3037,7 +3247,7 @@ def run_synthetic_demo() -> Dict[str, object]:
 
     try:
         hrv_t = hrv_time_domain(nn)
-        print("HRV temporel :")
+        print("HRV temporel (série rééchantillonnée, exploratoire) :")
         print(f"  SDNN     = {hrv_t.sdnn_ms:.3f} ms")
         print(f"  RMSSD    = {hrv_t.rmssd_ms:.3f} ms")
         print(f"  pNN50    = {hrv_t.pnn50:.3f}")
@@ -3057,10 +3267,10 @@ def run_synthetic_demo() -> Dict[str, object]:
 
     try:
         hrv_nl = hrv_nonlinear(nn)
-        print("HRV non-linéaire :")
+        print("HRV non-linéaire (série rééchantillonnée, exploratoire) :")
         print(f"  SD1      = {hrv_nl.sd1_ms:.3f} ms")
         print(f"  SD2      = {hrv_nl.sd2_ms:.3f} ms")
-        print(f"  DFA α1   = {hrv_nl.dfa_alpha1}")
+        print(f"  DFA a1   = {hrv_nl.dfa_alpha1}")
     except Exception as exc:
         print(f"HRV non-linéaire indisponible : {exc}")
 
@@ -3073,8 +3283,8 @@ def run_synthetic_demo() -> Dict[str, object]:
         print(f"Respiration indisponible : {exc}")
 
     try:
-        em = eda_metrics(tonic, fs)
-        print("EDA :")
+        em = eda_metrics(eda_full, fs)
+        print("EDA (tonic + phasic) :")
         print(f"  SCL moyen = {em.scl_mean:.3f}")
         print(f"  SCR count = {em.scr_count}")
     except Exception as exc:
@@ -3083,14 +3293,16 @@ def run_synthetic_demo() -> Dict[str, object]:
     try:
         rsa = respiratory_sinus_arrhythmia(nn, resp, fs)
         print("RSA :")
-        print(f"  Amplitude = {rsa.amplitude_ms}")
-        print(f"  HF log    = {rsa.hf_power_ln}")
+        print(f"  Amplitude        = {rsa.amplitude_ms}")
+        print(f"  HF log           = {rsa.hf_power_ln}")
+        print(f"  Cohérence pic HF = {rsa.coherence_peak}")
+        print(f"  Fréquence pic HF = {rsa.coherence_peak_hz}")
     except Exception as exc:
         print(f"RSA indisponible : {exc}")
 
     try:
         brs = baroreflex_sequences(sbp, nn)
-        print("BRS :")
+        print("BRS (série rééchantillonnée, exploratoire) :")
         print(f"  Pente     = {brs.slope_ms_per_mmhg}")
         print(f"  Séquences = {brs.sequence_count}")
     except Exception as exc:
@@ -3126,8 +3338,10 @@ def run_synthetic_demo() -> Dict[str, object]:
             f"{[f'{r:+.3f}' for r in result['correlations']]}"
         )
         print(f"  D_eff (si signif.)= {result['d_eff']}")
-        print(f"  Interprétation    = "
-              f"{result['diversity_interpretation']}")
+        print(
+            f"  Interprétation    = "
+            f"{result['diversity_interpretation']}"
+        )
         print(f"  Signification     = {result['diversity_meaning']}")
     except Exception as exc:
         print(f"  Indisponible : {exc}")
@@ -3161,9 +3375,12 @@ def run_synthetic_demo() -> Dict[str, object]:
             max_lag=10,
             alpha=0.05,
         )
-        print(f"  Ratio (common / per_mod) = "
-              f"{comparison['coherence_ratio']}")
-        print(f"  Verdict = {comparison['interpretation']}")
+        print(
+            f"  Ratio (common / per_mod) = "
+            f"{comparison['coherence_ratio']}"
+        )
+        print(f"  Les deux significatifs   = {comparison['both_significant']}")
+        print(f"  Verdict                  = {comparison['interpretation']}")
     except Exception as exc:
         print(f"  Indisponible : {exc}")
 
@@ -3228,8 +3445,14 @@ class TestBiologicalRelationV4(unittest.TestCase):
             [1.0, 2.0, 3.0, 4.0],
             ["a", "b"],
         )
+        weak = compute_coupling(
+            [[1.0, 2.0, 3.0, 4.0], [4.0, 3.0, 2.0, 1.0]],
+            [1.0, 3.0, 2.0, 4.0],
+            ["a", "b"],
+        )
         self.assertAlmostEqual(strong.effective_diversity, 2.0)
-        self.assertGreater(strong.total_coupling, 0.0)
+        self.assertAlmostEqual(weak.effective_diversity, 2.0)
+        self.assertGreater(strong.total_coupling, weak.total_coupling)
 
     def test_07_nn_construction(self):
         nn = build_nn_series(
@@ -3501,7 +3724,7 @@ class TestBiologicalRelationV4(unittest.TestCase):
 
 
 # ===========================================================================
-# TESTS — PHYSIOLOGIQUES (33-62, RESTAURÉS v4.2 + 2 corrections)
+# TESTS — PHYSIOLOGIQUES (33-62, RESTAURÉS v4.2 + corrections)
 # ===========================================================================
 
 class TestBiologicalPhysiology(unittest.TestCase):
@@ -3520,7 +3743,6 @@ class TestBiologicalPhysiology(unittest.TestCase):
         """
         CORRIGÉ v4.2 : hrv_time_domain n'élève PAS ZeroVarianceError
         sur signal constant. Il retourne SDNN=0 et RMSSD=0.
-        (Le test v4.0 utilisait à tort assertRaises.)
         """
         result = hrv_time_domain([800.0] * 20)
         self.assertAlmostEqual(result.sdnn_ms, 0.0)
@@ -3594,7 +3816,6 @@ class TestBiologicalPhysiology(unittest.TestCase):
     def test_42_baroreflex_sequences_up(self):
         """
         CORRIGÉ v4.2 : la pente réelle est 5 ms/mmHg, pas 10.
-        (Dans les données v4.0 : ΔSBP=2, ΔIBI=10 → slope = 10/2 = 5.)
         """
         sbp = [100.0, 102.0, 104.0, 106.0, 108.0,
                110.0, 112.0, 114.0]
@@ -3603,7 +3824,6 @@ class TestBiologicalPhysiology(unittest.TestCase):
         result = baroreflex_sequences(sbp, ibi, min_length=3)
         self.assertIsNotNone(result.slope_ms_per_mmhg)
         self.assertGreater(result.sequence_count, 0)
-        # Pente attendue = 5 ms/mmHg (ΔIBI/ΔSBP = 10/2)
         self.assertAlmostEqual(
             result.slope_ms_per_mmhg, 5.0, delta=0.5,
         )
@@ -3992,6 +4212,229 @@ class TestBiologicalRelationV41(unittest.TestCase):
 
 
 # ===========================================================================
+# TESTS — v4.3 (régression des correctifs de l'audit statique)
+# ===========================================================================
+
+class TestBiologicalRelationV43(unittest.TestCase):
+    """Tests de régression pour les correctifs v4.3."""
+
+    def test_resp_phase_coupled_in_synthetic(self):
+        physiology = generate_realistic_physiology(
+            duration_seconds=300.0,
+            sampling_hz=4.0,
+            seed=DEFAULT_SEED,
+        )
+        r = pearson_correlation(
+            physiology["nn_ms"], physiology["respiration"]
+        )
+        self.assertGreater(abs(r), 0.4)
+
+    def test_rsa_coherence_unpacking_and_types(self):
+        fs = 4.0
+        n = 400
+        resp = [
+            math.sin(2.0 * math.pi * 0.25 * i / fs)
+            for i in range(n)
+        ]
+        nn = [
+            850.0
+            + 30.0 * resp[i]
+            + 10.0 * math.sin(2.0 * math.pi * 0.1 * i / fs)
+            for i in range(n)
+        ]
+        result = respiratory_sinus_arrhythmia(nn, resp, fs)
+        self.assertIsInstance(result.coherence_peak, float)
+        self.assertIsInstance(result.coherence_peak_hz, float)
+        self.assertGreater(result.coherence_peak, 0.7)
+        self.assertLessEqual(result.coherence_peak, 1.0)
+        self.assertAlmostEqual(result.coherence_peak_hz, 0.25, delta=0.05)
+
+    def test_detrend_smoothness_priors_removes_linear_drift(self):
+        if not _HAS_NUMPY:
+            self.skipTest("numpy requis")
+        pure = [math.sin(2.0 * math.pi * i / 20.0) for i in range(200)]
+        values = [pure[i] + 0.05 * i for i in range(200)]
+        detrended = detrend_smoothness_priors(values, lambda_=500.0)
+        self.assertLess(
+            abs(mean(detrended[-20:]) - mean(detrended[:20])),
+            0.2,
+        )
+        self.assertGreater(pearson_correlation(detrended, pure), 0.99)
+
+    def test_eda_metrics_full_signal_detects_injected_scr(self):
+        physiology = generate_realistic_physiology(
+            duration_seconds=300.0,
+            sampling_hz=4.0,
+            seed=DEFAULT_SEED,
+        )
+        tonic = physiology["eda_tonic"]
+        phasic = physiology["eda_phasic"]
+        eda_full = [t + p for t, p in zip(tonic, phasic)]
+        fs = physiology["sampling_hz"]
+
+        full_res = eda_metrics(eda_full, fs, amplitude_threshold=0.05)
+        tonic_res = eda_metrics(tonic, fs, amplitude_threshold=0.05)
+
+        self.assertGreaterEqual(full_res.scr_count, 5)
+        self.assertEqual(tonic_res.scr_count, 0)
+
+    def test_welch_psd_non_power_of_two_pure_python(self):
+        global _HAS_NUMPY
+        fs = 4.0
+        values = [
+            math.sin(2.0 * math.pi * 0.5 * i / fs)
+            for i in range(250)
+        ]
+        saved = _HAS_NUMPY
+        _HAS_NUMPY = False
+        try:
+            freqs, psd = welch_psd(values, sampling_hz=fs, nperseg=100)
+        finally:
+            _HAS_NUMPY = saved
+
+        peak_freq = _peak_frequency(freqs, psd, 0.3, 0.7)
+        self.assertIsNotNone(peak_freq)
+        self.assertAlmostEqual(peak_freq, 0.5, delta=0.05)
+
+    def test_welch_psd_negative_noverlap_rejected(self):
+        values = [math.sin(i * 0.1) for i in range(64)]
+        with self.assertRaises(InvalidSignalError):
+            welch_psd(values, sampling_hz=4.0, nperseg=16, noverlap=-1)
+
+    def test_sample_entropy_non_negative_or_none(self):
+        # B > 0 et A == 0 -> doit retourner None (pas un log négatif)
+        seq = [
+            0.0, 0.0, 10.0,
+            0.0, 0.0, 20.0,
+            0.0, 0.0, 30.0,
+            0.0, 0.0, 40.0,
+        ]
+        self.assertIsNone(_sample_entropy(seq, m=2, r_fraction=0.1))
+
+    def test_make_regular_grid_includes_endpoint_float_rounding(self):
+        grid = make_regular_grid(0.0, 0.3, 10.0)
+        self.assertEqual(len(grid), 4)
+        self.assertAlmostEqual(grid[-1], 0.3, places=12)
+
+    def test_lowpass_moving_average_small_windows(self):
+        values = [1.0, 2.0, 4.0, 8.0]
+        self.assertEqual(
+            lowpass_moving_average(values, window_samples=1),
+            values,
+        )
+        w2 = lowpass_moving_average(values, window_samples=2)
+        self.assertEqual(w2, [1.0, 1.5, 3.0, 6.0])
+
+    def test_build_nn_series_strict_bool_and_corrected_count(self):
+        with self.assertRaises(InvalidSignalError):
+            build_nn_series(
+                [0.0, 0.8, 1.6],
+                ["normal", "normal"],
+                auto_correct_ectopic=1,
+            )
+
+        # 6 intervalles : index 3 = 1400 ms (écart > 20 % de la médiane 800)
+        r_times = [0.0, 0.8, 1.6, 2.4, 3.8, 4.6, 5.4]
+        labels = [
+            "normal", "normal", "normal", "ectopic", "normal", "normal"
+        ]
+        nn = build_nn_series(r_times, labels, auto_correct_ectopic=True)
+        self.assertEqual(nn.corrected_ectopic_count, 1)
+        self.assertAlmostEqual(nn.values_ms[3], 800.0)
+
+        # Série < 5 : aucune correction Malik appliquée -> compteur = 0
+        nn_short = build_nn_series(
+            [0.0, 0.8, 1.6, 3.0, 3.8],
+            ["normal", "normal", "ectopic", "normal"],
+            auto_correct_ectopic=True,
+        )
+        self.assertEqual(nn_short.corrected_ectopic_count, 0)
+
+    def test_hrv_time_domain_rejects_negative_nn(self):
+        with self.assertRaises(InvalidSignalError):
+            hrv_time_domain([800.0, -50.0, 810.0])
+
+    def test_synchronize_physiology_partial_sbp_rejected(self):
+        nn = build_nn_series(
+            [float(i) for i in range(10)],
+            ["normal"] * 9,
+        )
+        rt = [i * 0.25 for i in range(40)]
+        rv = [math.sin(t) for t in rt]
+        with self.assertRaises(InvalidSignalError):
+            synchronize_physiology(
+                nn, rt, rv, rt, [5.0] * 40, [0.1] * 40,
+                sampling_hz=4.0,
+                sbp_times=rt,
+            )
+
+    def test_metadata_rejects_nan_age_and_none_required(self):
+        bad_age = AcquisitionMetadata(
+            participant_id="P01",
+            session_id="S01",
+            data_type="human_or_animal_measured",
+            ecg_sampling_hz=1000.0,
+            respiration_sampling_hz=50.0,
+            eda_sampling_hz=32.0,
+            nn_unit="ms",
+            respiration_unit="unit",
+            eda_unit="uS",
+            posture="seated",
+            movement_recorded=True,
+            respiration_recorded=True,
+            temperature_recorded=True,
+            medication_context_recorded=True,
+            age_years=float("nan"),
+        )
+        with self.assertRaises(InvalidSignalError):
+            validate_metadata(bad_age)
+
+        bad_none = replace(bad_age, age_years=None, participant_id=None)
+        with self.assertRaises(InvalidSignalError):
+            validate_metadata(bad_none)
+
+    def test_common_lag_constant_signal_raises_non_estimable(self):
+        reference = [
+            math.sin(2.0 * math.pi * i / 40.0)
+            for i in range(1200)
+        ]
+        constant = [1.0] * 1200
+        with self.assertRaises(NonEstimableError):
+            analyze_common_lag_coupling([constant], reference, max_lag=5)
+
+    def test_compare_lag_analyses_not_significant_on_noise(self):
+        rng = random.Random(42)
+        n = 1500
+        reference = [rng.gauss(0.0, 1.0) for _ in range(n)]
+        signals = [
+            [rng.gauss(0.0, 1.0) for _ in range(n)]
+            for _ in range(3)
+        ]
+        comparison = compare_lag_analyses(
+            signals, reference, max_lag=5, alpha=1e-4,
+        )
+        self.assertFalse(comparison["both_significant"])
+        self.assertEqual(comparison["interpretation"], "not_significant")
+
+    def test_signal_quality_index_negative_mean(self):
+        values = [
+            -100.0 + 5.0 * math.sin(2.0 * math.pi * i / 20.0)
+            for i in range(100)
+        ]
+        sqi = signal_quality_index(values, "neg")
+        self.assertAlmostEqual(sqi.variance_ratio, 0.5, delta=0.05)
+        self.assertGreater(sqi.overall_sqi, 0.7)
+
+    def test_baroreflex_rejects_min_length_below_three(self):
+        with self.assertRaises(InvalidSignalError):
+            baroreflex_sequences(
+                [100.0, 102.0, 104.0, 106.0, 108.0],
+                [800.0, 810.0, 820.0, 830.0, 840.0],
+                min_length=2,
+            )
+
+
+# ===========================================================================
 # EXÉCUTION
 # ===========================================================================
 
@@ -4006,6 +4449,9 @@ def run_tests() -> None:
     )
     suite.addTests(
         loader.loadTestsFromTestCase(TestBiologicalRelationV41)
+    )
+    suite.addTests(
+        loader.loadTestsFromTestCase(TestBiologicalRelationV43)
     )
 
     result = unittest.TextTestRunner(verbosity=2).run(suite)
