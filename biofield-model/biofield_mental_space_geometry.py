@@ -4,7 +4,7 @@
 """
 BIOFIELD MODEL
 Mental Space Geometry and Volumetric Engine
-Version 1.0
+Version 1.2
 
 Auteur : Xioranne Lessard
 Laboratoire : Axiomes Base Labs
@@ -16,6 +16,12 @@ Les données synthétiques de démonstration ne constituent pas
 des observations physiologiques ni une mesure de la conscience.
 
 Dépendances : bibliothèque standard Python uniquement.
+
+Changements depuis la v1.0 :
+  - seuil de définie-positivité relatif à l'échelle de la métrique ;
+  - tolérance de symétrie relative, puis symétrisation ;
+  - volume calculé par Cholesky ;
+  - volume nul ou non fini refusé avec un message clair.
 """
 
 from __future__ import annotations
@@ -28,7 +34,9 @@ from dataclasses import dataclass
 from typing import Tuple
 
 
-VERSION = "1.0"
+VERSION = "1.2"
+SYMMETRY_RTOL = 1e-10
+PIVOT_RTOL = 1e-14
 MODEL = "BIOFIELD MODEL"
 MODULE = "MENTAL SPACE GEOMETRY"
 
@@ -82,7 +90,7 @@ def determinant(matrix):
 
     for i in range(n):
         pivot = max(range(i, n), key=lambda r: abs(a[r][i]))
-        if abs(a[pivot][i]) < 1e-14:
+        if a[pivot][i] == 0.0:
             return 0.0
         if pivot != i:
             a[pivot], a[i] = a[i], a[pivot]
@@ -99,8 +107,8 @@ def determinant(matrix):
     return det
 
 
-def validate_metric(metric):
-    """Vérifie la symétrie et la définie-positivité par Cholesky."""
+def cholesky_factor(metric):
+    """Valide la métrique et retourne son facteur de Cholesky."""
 
     n = len(metric)
     if n == 0:
@@ -110,23 +118,27 @@ def validate_metric(metric):
 
     a = [[float(x) for x in row] for row in metric]
 
+    if not all(math.isfinite(x) for row in a for x in row):
+        raise GeometryError("Valeur métrique non finie.")
+    if any(a[i][i] <= 0 for i in range(n)):
+        raise GeometryError("Métrique non définie-positive.")
+
     for i in range(n):
-        for j in range(n):
-            if not math.isfinite(a[i][j]):
-                raise GeometryError("Valeur métrique non finie.")
-            if abs(a[i][j] - a[j][i]) > 1e-10:
+        for j in range(i):
+            scale = math.sqrt(a[i][i]) * math.sqrt(a[j][j])
+            if abs(a[i][j] - a[j][i]) > SYMMETRY_RTOL * scale:
                 raise GeometryError("Métrique non symétrique.")
+            a[i][j] = a[j][i] = 0.5 * a[i][j] + 0.5 * a[j][i]
 
     lower = [[0.0] * n for _ in range(n)]
 
     for i in range(n):
         for j in range(i + 1):
-            value = a[i][j]
-            for k in range(j):
-                value -= lower[i][k] * lower[j][k]
-
+            value = a[i][j] - math.fsum(
+                lower[i][k] * lower[j][k] for k in range(j)
+            )
             if i == j:
-                if value <= 1e-12:
+                if not value > PIVOT_RTOL * a[i][i]:
                     raise GeometryError(
                         "Métrique non définie-positive."
                     )
@@ -134,16 +146,22 @@ def validate_metric(metric):
             else:
                 lower[i][j] = value / lower[j][j]
 
+    return lower
+
+
+def validate_metric(metric):
+    """Vérifie la symétrie et la définie-positivité."""
+
+    cholesky_factor(metric)
     return True
 
 
 def metric_volume(metric, widths):
     """Volume riemannien local : sqrt(det(G)) * produit des largeurs."""
 
-    validate_metric(metric)
-    dimension = len(widths)
+    lower = cholesky_factor(metric)
 
-    if dimension != len(metric):
+    if len(widths) != len(lower):
         raise GeometryError(
             "Dimensions incompatibles entre métrique et cellule."
         )
@@ -154,11 +172,13 @@ def metric_volume(metric, widths):
                 "Chaque largeur doit être strictement positive."
             )
 
-    det = determinant(metric)
-    if det <= 0:
-        raise GeometryError("Déterminant métrique invalide.")
+    volume = math.prod(
+        lower[i][i] * widths[i] for i in range(len(widths))
+    )
+    if not math.isfinite(volume) or volume <= 0:
+        raise GeometryError("Volume hors des limites numériques.")
 
-    return math.sqrt(det) * math.prod(widths)
+    return volume
 
 
 def normalize_probabilities(values):
@@ -429,6 +449,32 @@ class TestMentalSpaceGeometry(unittest.TestCase):
         self.assertAlmostEqual(
             math.fsum(result.normalized_probabilities), 1.0
         )
+
+
+    def test_small_scale_metric_accepted(self):
+        metric = ((1e-14, 0.0), (0.0, 1e-14))
+        volume = metric_volume(metric, (1.0, 1.0))
+        self.assertTrue(math.isclose(volume, 1e-14, rel_tol=1e-12))
+
+    def test_singular_metric_rejected(self):
+        with self.assertRaises(GeometryError):
+            validate_metric(((1.0, 1.0), (1.0, 1.0)))
+
+    def test_asymmetric_metric_rejected(self):
+        with self.assertRaises(GeometryError):
+            validate_metric(((1.0, 0.500001), (0.5, 1.0)))
+
+    def test_near_symmetry_order_independent(self):
+        g = ((1.0, 0.5 + 1e-12), (0.5, 1.0))
+        t = ((1.0, 0.5), (0.5 + 1e-12, 1.0))
+        self.assertEqual(
+            metric_volume(g, (1.0, 1.0)), metric_volume(t, (1.0, 1.0))
+        )
+
+    def test_volume_underflow_rejected(self):
+        metric = ((1.0, 0.0), (0.0, 1.0))
+        with self.assertRaises(GeometryError):
+            metric_volume(metric, (1e-200, 1e-200))
 
 
 def run_tests():
