@@ -2,141 +2,265 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BIOFIELD MODEL — Relational Contraction Extended Audit
+BIOFIELD MODEL — Relational Contraction Benchmark
 Axiomes Base Labs — Xioranne Lessard
 
-Audit :
-- conservation du poids relationnel ;
-- intégrité des partitions ;
-- reconstruction avec et sans historique ;
-- estimation mémoire ;
-- métadonnées obligatoires ;
-- ratios de séparation ;
-- sensibilité au budget mémoire ;
-- comparaison des reconstructions.
+Moteur de contraction relationnelle.
 
-Les estimations mémoire Python et pickle sont descriptives.
-Les graphes utilisés sont synthétiques.
+Fonctions principales
+---------------------
+- génération de graphes synthétiques pondérés ;
+- contraction de supernoeuds ;
+- conservation des poids relationnels ;
+- historique de fusion avec métadonnées obligatoires ;
+- stockage budgété des ratios de séparation ;
+- reconstruction inverse avec historique ;
+- reconstruction déterministe coarse-only.
+
+Convention
+----------
+Pour une fusion L, R -> P :
+
+    internal[P] = internal[L] + internal[R] + cross_weight
+
+Pour un voisin commun ou exclusif X :
+
+    w(P, X) = w(L, X) + w(R, X)
+
+Le ratio stocké est :
+
+    r_X = w(L, X) / w(P, X)
+
+La reconstruction inverse utilise :
+
+    w(L, X) = r_X * w(P, X)
+    w(R, X) = (1-r_X) * w(P, X)
+
+Le budget limite le nombre total de ratios stockés.
+Les métadonnées structurelles des fusions restent obligatoires.
+
+Les reconstructions utilisant des ratios manquants sont
+déclarées approximatives par leur indicateur valid=False.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, field
 import math
-import pickle
-import sys
-import unittest
-
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
-
-from biofield_relational_contraction_benchmark import (
-    Adjacency,
-    CoarseGraph,
-    ContractionResult,
-    MergeRecord,
-    contract_graph,
-    generate_synthetic_graph,
-    reconstruct_coarse_only,
-    reconstruct_with_history,
-)
-
-
-Matrix = Tuple[Tuple[float, ...], ...]
+import random
+from typing import Dict, Mapping, Optional, Tuple, List, Sequence
 
 
 # ============================================================
-# DATA STRUCTURES
+# TYPES
 # ============================================================
 
-@dataclass(frozen=True)
-class ReconstructionMetrics:
-    valid: bool
-    used_history: bool
-    absolute_error: float
-    relative_error: float
-    mean_absolute_error: float
-    max_absolute_error: float
-    matrix_size: int
+Adjacency = Dict[int, Dict[int, float]]
 
 
 @dataclass(frozen=True)
-class MemoryMetrics:
-    original_bytes: int
-    coarse_bytes: int
-    history_bytes: int
-    total_state_bytes: int
-    serialized_history_bytes: int
-    mandatory_metadata_bytes: int
-    stored_split_ratios: int
-    possible_split_ratios: int
-    missing_split_ratios: int
+class CoarseGraph:
+    adjacency: Adjacency
+    internal: Dict[int, float]
+    members: Dict[int, Tuple[int, ...]]
+    original_size: int
 
 
 @dataclass(frozen=True)
-class AuditCase:
-    number_of_nodes: int
-    seed: int
+class MergeRecord:
+    left: int
+    right: int
+    parent: int
+    left_members: Tuple[int, ...]
+    right_members: Tuple[int, ...]
+    cross_weight: float
+    internal_left_ratio: float
+    split_ratios: Mapping[int, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ContractionResult:
+    coarse: CoarseGraph
+    history: Tuple[MergeRecord, ...]
     memory_budget: Optional[int]
-    original_weight: float
-    coarse_weight: float
-    conservation_error: float
-    partition_valid: bool
-    history_reconstruction: ReconstructionMetrics
-    coarse_reconstruction: ReconstructionMetrics
-    memory: MemoryMetrics
-    history_length: int
-    coarse_nodes: int
 
 
 @dataclass(frozen=True)
-class AuditSummary:
-    number_of_cases: int
-    valid_partitions: int
-    valid_history_reconstructions: int
-    mean_conservation_error: float
-    mean_history_relative_error: float
-    mean_coarse_relative_error: float
-    mean_total_state_bytes: float
-    mean_serialized_history_bytes: float
+class ReconstructionResult:
+    valid: bool
+    adjacency: Tuple[Tuple[float, ...], ...]
+    nodes: Tuple[int, ...]
 
 
 # ============================================================
-# GRAPH METRICS
+# VALIDATION
 # ============================================================
 
-def graph_to_matrix(
+def _validate_budget(memory_budget: Optional[int]) -> None:
+    if memory_budget is None:
+        return
+
+    if isinstance(memory_budget, bool) or not isinstance(
+        memory_budget, int
+    ):
+        raise TypeError("memory_budget doit être un entier ou None.")
+
+    if memory_budget < 0:
+        raise ValueError("memory_budget doit être positif ou nul.")
+
+
+def _normalize_graph(
     adjacency: Mapping[int, Mapping[int, float]],
-    nodes: Optional[Sequence[int]] = None,
-) -> Matrix:
-    if nodes is None:
-        nodes = sorted(adjacency)
+) -> Adjacency:
+    if not isinstance(adjacency, Mapping):
+        raise TypeError("Le graphe doit être un Mapping.")
 
-    ordered = tuple(nodes)
-    matrix = []
+    nodes = set(adjacency)
 
-    for source in ordered:
-        row = []
-        edges = adjacency.get(source, {})
+    if any(
+        isinstance(node, bool) or not isinstance(node, int)
+        for node in nodes
+    ):
+        raise TypeError("Les identifiants des noeuds doivent être entiers.")
 
-        for target in ordered:
-            row.append(float(edges.get(target, 0.0)))
+    normalized: Adjacency = {
+        node: {} for node in nodes
+    }
 
-        matrix.append(tuple(row))
+    for source, neighbors in adjacency.items():
+        if not isinstance(neighbors, Mapping):
+            raise TypeError("Chaque liste de voisins doit être un Mapping.")
 
-    return tuple(matrix)
+        for target, raw_weight in neighbors.items():
+            if target not in nodes:
+                raise ValueError("Un voisin référencé est absent du graphe.")
+
+            if source == target:
+                raise ValueError("Les boucles sont interdites.")
+
+            weight = float(raw_weight)
+
+            if not math.isfinite(weight) or weight < 0.0:
+                raise ValueError(
+                    "Les poids doivent être finis et non négatifs."
+                )
+
+            if weight == 0.0:
+                continue
+
+            normalized[source][target] = weight
+
+    for source in nodes:
+        for target, weight in normalized[source].items():
+            reverse = normalized[target].get(source)
+
+            if reverse is None:
+                raise ValueError("Le graphe doit être symétrique.")
+
+            if not math.isclose(
+                weight,
+                reverse,
+                rel_tol=1e-10,
+                abs_tol=1e-12,
+            ):
+                raise ValueError("Les poids du graphe ne sont pas symétriques.")
+
+    return normalized
 
 
-def matrix_total_weight(matrix: Sequence[Sequence[float]]) -> float:
-    return math.fsum(
-        float(value)
-        for row in matrix
-        for value in row
-    )
+def _validate_internal(
+    internal: Mapping[int, float],
+    members: Mapping[int, Tuple[int, ...]],
+) -> Dict[int, float]:
+    result: Dict[int, float] = {}
+
+    for node in members:
+        value = float(internal.get(node, 0.0))
+
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError("Poids interne invalide.")
+
+        result[node] = value
+
+    return result
 
 
-def graph_total_weight(
-    adjacency: Mapping[int, Mapping[int, float]],
-) -> float:
+# ============================================================
+# SYNTHETIC GRAPH GENERATION
+# ============================================================
+
+def generate_synthetic_graph(
+    number_of_nodes: int,
+    seed: int,
+) -> Adjacency:
+    """
+    Génère un graphe pondéré, symétrique et connecté.
+
+    Une structure cyclique assure la connexité.
+    Des arêtes supplémentaires sont ajoutées de manière
+    déterministe à partir de la graine.
+    """
+
+    if isinstance(number_of_nodes, bool) or not isinstance(
+        number_of_nodes, int
+    ):
+        raise TypeError("number_of_nodes doit être un entier.")
+
+    if number_of_nodes < 1:
+        raise ValueError("number_of_nodes doit être >= 1.")
+
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed doit être un entier.")
+
+    rng = random.Random(seed)
+
+    adjacency: Adjacency = {
+        node: {} for node in range(number_of_nodes)
+    }
+
+    if number_of_nodes == 1:
+        return adjacency
+
+    def add_edge(left: int, right: int, weight: float) -> None:
+        if left == right:
+            return
+
+        adjacency[left][right] = weight
+        adjacency[right][left] = weight
+
+    # Structure cyclique ou chaîne pour deux noeuds.
+    if number_of_nodes == 2:
+        add_edge(0, 1, rng.uniform(0.5, 2.0))
+    else:
+        for node in range(number_of_nodes):
+            neighbor = (node + 1) % number_of_nodes
+            add_edge(
+                node,
+                neighbor,
+                rng.uniform(0.5, 2.0),
+            )
+
+    # Arêtes supplémentaires.
+    for left in range(number_of_nodes):
+        for right in range(left + 1, number_of_nodes):
+            if right in adjacency[left]:
+                continue
+
+            if rng.random() < 0.28:
+                add_edge(
+                    left,
+                    right,
+                    rng.uniform(0.1, 1.5),
+                )
+
+    return adjacency
+
+
+# ============================================================
+# GRAPH HELPERS
+# ============================================================
+
+def _graph_weight(adjacency: Mapping[int, Mapping[int, float]]) -> float:
     return math.fsum(
         float(weight)
         for source, neighbors in adjacency.items()
@@ -145,176 +269,174 @@ def graph_total_weight(
     )
 
 
-def coarse_total_weight(coarse: CoarseGraph) -> float:
-    external = graph_total_weight(coarse.adjacency)
-    internal = math.fsum(
-        float(value)
-        for value in coarse.internal.values()
-    )
-    return external + internal
-
-
-def relative_conservation_error(
-    reference: float,
-    observed: float,
-) -> float:
-    denominator = abs(reference)
-
-    if denominator <= 1e-15:
-        return 0.0 if abs(observed) <= 1e-15 else math.inf
-
-    return abs(observed - reference) / denominator
-
-
-def reconstruction_metrics(
-    original: Mapping[int, Mapping[int, float]],
-    reconstructed: Sequence[Sequence[float]],
-    valid: bool,
-    used_history: bool,
-) -> ReconstructionMetrics:
-    nodes = sorted(original)
-    reference = graph_to_matrix(original, nodes)
-
-    if len(reconstructed) != len(reference):
-        raise ValueError("Dimension de reconstruction incorrecte.")
-
-    if any(len(row) != len(reference) for row in reconstructed):
-        raise ValueError("Matrice reconstruite non carrée.")
-
-    errors = []
-
-    for i in range(len(reference)):
-        for j in range(len(reference)):
-            errors.append(
-                abs(
-                    float(reference[i][j])
-                    - float(reconstructed[i][j])
-                )
-            )
-
-    absolute_error = math.fsum(errors)
-
-    reference_norm = math.fsum(
-        abs(value)
-        for row in reference
-        for value in row
-    )
-
-    if reference_norm > 1e-15:
-        relative_error = absolute_error / reference_norm
-    else:
-        relative_error = (
-            0.0 if absolute_error <= 1e-15 else math.inf
-        )
-
-    mean_error = (
-        absolute_error / len(errors)
-        if errors else 0.0
-    )
-
-    return ReconstructionMetrics(
-        valid=bool(valid),
-        used_history=bool(used_history),
-        absolute_error=absolute_error,
-        relative_error=relative_error,
-        mean_absolute_error=mean_error,
-        max_absolute_error=max(errors, default=0.0),
-        matrix_size=len(reference),
-    )
-
-
-# ============================================================
-# MEMORY ESTIMATION
-# ============================================================
-
-def deep_sizeof(obj: object, seen: Optional[set] = None) -> int:
-    if seen is None:
-        seen = set()
-
-    object_id = id(obj)
-
-    if object_id in seen:
-        return 0
-
-    seen.add(object_id)
-    size = sys.getsizeof(obj)
-
-    if isinstance(obj, dict):
-        size += sum(
-            deep_sizeof(key, seen) + deep_sizeof(value, seen)
-            for key, value in obj.items()
-        )
-
-    elif isinstance(obj, (list, tuple, set, frozenset)):
-        size += sum(deep_sizeof(item, seen) for item in obj)
-
-    elif is_dataclass(obj) and not isinstance(obj, type):
-        size += sum(
-            deep_sizeof(getattr(obj, field.name), seen)
-            for field in fields(obj)
-        )
-
-    return size
-
-
-def mandatory_metadata_size(
-    history: Sequence[MergeRecord],
-) -> int:
-    metadata = [
-        (
-            record.left,
-            record.right,
-            record.parent,
-            tuple(record.left_members),
-            tuple(record.right_members),
-            float(record.cross_weight),
-            float(record.internal_left_ratio),
-        )
-        for record in history
-    ]
-
-    return deep_sizeof(metadata)
-
-
-def count_split_ratios(
-    history: Sequence[MergeRecord],
-) -> int:
-    return sum(
-        len(record.split_ratios)
-        for record in history
-    )
-
-
-def count_possible_split_ratios(
-    original: Mapping[int, Mapping[int, float]],
-    history: Sequence[MergeRecord],
-) -> int:
-    """
-    Estimation du nombre de ratios candidats.
-
-    Un candidat correspond à un voisin relié aux deux composantes
-    fusionnées. Ce décompte est une estimation structurelle et ne
-    doit pas être assimilé directement au nombre de ratios exigés
-    par le benchmark.
-    """
-
-    work: Dict[int, Dict[int, float]] = {
+def _copy_adjacency(
+    adjacency: Mapping[int, Mapping[int, float]],
+) -> Adjacency:
+    return {
         node: {
             neighbor: float(weight)
             for neighbor, weight in neighbors.items()
         }
-        for node, neighbors in original.items()
+        for node, neighbors in adjacency.items()
     }
 
-    possible = 0
 
-    for record in history:
-        left = record.left
-        right = record.right
-        parent = record.parent
+def _set_edge(
+    adjacency: Adjacency,
+    left: int,
+    right: int,
+    weight: float,
+) -> None:
+    if left == right:
+        raise ValueError("Une arête ne peut relier un noeud à lui-même.")
 
-        left_neighbors = dict(work.get(left, {}))
-        right_neighbors = dict(work.get(right, {}))
+    if weight <= 0.0:
+        adjacency.get(left, {}).pop(right, None)
+        adjacency.get(right, {}).pop(left, None)
+        return
+
+    adjacency.setdefault(left, {})[right] = float(weight)
+    adjacency.setdefault(right, {})[left] = float(weight)
+
+
+def _remove_node(adjacency: Adjacency, node: int) -> None:
+    for neighbor in tuple(adjacency.get(node, {})):
+        adjacency.get(neighbor, {}).pop(node, None)
+
+    adjacency.pop(node, None)
+
+
+# ============================================================
+# CONTRACTION
+# ============================================================
+
+def _select_merge_pair(
+    adjacency: Mapping[int, Mapping[int, float]],
+) -> Tuple[int, int]:
+    """
+    Sélection déterministe.
+
+    Priorité à l'arête de poids maximal.
+    En l'absence d'arête, fusion des deux identifiants
+    disponibles les plus petits.
+    """
+
+    candidates = []
+
+    for left, neighbors in adjacency.items():
+        for right, weight in neighbors.items():
+            if left < right:
+                candidates.append(
+                    (float(weight), left, right)
+                )
+
+    if candidates:
+        _, left, right = max(
+            candidates,
+            key=lambda item: (item[0], -item[1], -item[2]),
+        )
+        return left, right
+
+    nodes = sorted(adjacency)
+
+    if len(nodes) < 2:
+        raise ValueError("Aucune paire disponible pour la fusion.")
+
+    return nodes[0], nodes[1]
+
+
+def _build_merge_record(
+    left: int,
+    right: int,
+    parent: int,
+    left_members: Tuple[int, ...],
+    right_members: Tuple[int, ...],
+    cross_weight: float,
+    internal_left: float,
+    internal_right: float,
+    parent_neighbors: Mapping[int, float],
+    left_weights: Mapping[int, float],
+) -> Tuple[MergeRecord, Dict[int, float]]:
+    """
+    Construit les ratios exacts nécessaires à l'inversion.
+    Les ratios sont calculés pour tous les voisins ayant
+    un poids combiné strictement positif.
+    """
+
+    total_internal = internal_left + internal_right
+
+    if total_internal > 0.0:
+        internal_ratio = internal_left / total_internal
+    else:
+        internal_ratio = 0.5
+
+    ratios: Dict[int, float] = {}
+
+    for neighbor, combined in parent_neighbors.items():
+        if combined <= 0.0:
+            continue
+
+        left_weight = float(left_weights.get(neighbor, 0.0))
+        ratios[neighbor] = left_weight / float(combined)
+
+    record = MergeRecord(
+        left=left,
+        right=right,
+        parent=parent,
+        left_members=left_members,
+        right_members=right_members,
+        cross_weight=float(cross_weight),
+        internal_left_ratio=float(internal_ratio),
+        split_ratios=dict(ratios),
+    )
+
+    return record, ratios
+
+
+def contract_graph(
+    original: Mapping[int, Mapping[int, float]],
+    memory_budget: Optional[int] = None,
+) -> ContractionResult:
+    """
+    Contracte le graphe jusqu'à un seul supernoeud.
+
+    Le budget s'applique globalement aux ratios de séparation.
+    Les enregistrements obligatoires sont toujours conservés.
+    """
+
+    _validate_budget(memory_budget)
+
+    adjacency = _normalize_graph(original)
+    original_nodes = tuple(sorted(adjacency))
+    original_size = len(original_nodes)
+
+    if original_size == 0:
+        raise ValueError("Le graphe ne peut pas être vide.")
+
+    initial_weight = _graph_weight(adjacency)
+
+    internal: Dict[int, float] = {
+        node: 0.0 for node in adjacency
+    }
+
+    members: Dict[int, Tuple[int, ...]] = {
+        node: (node,) for node in adjacency
+    }
+
+    next_parent = max(adjacency) + 1
+    full_history: List[MergeRecord] = []
+
+    while len(adjacency) > 1:
+        left, right = _select_merge_pair(adjacency)
+        parent = next_parent
+        next_parent += 1
+
+        left_neighbors = dict(adjacency[left])
+        right_neighbors = dict(adjacency[right])
+
+        cross_weight = float(
+            left_neighbors.get(right, 0.0)
+        )
 
         neighbors = (
             set(left_neighbors)
@@ -323,11 +445,11 @@ def count_possible_split_ratios(
 
         neighbors.discard(left)
         neighbors.discard(right)
-        neighbors.discard(parent)
 
         parent_row: Dict[int, float] = {}
+        left_weights: Dict[int, float] = {}
 
-        for neighbor in neighbors:
+        for neighbor in sorted(neighbors):
             left_weight = float(
                 left_neighbors.get(neighbor, 0.0)
             )
@@ -340,707 +462,645 @@ def count_possible_split_ratios(
             if combined <= 0.0:
                 continue
 
-            if left_weight > 0.0 and right_weight > 0.0:
-                possible += 1
-
             parent_row[neighbor] = combined
+            left_weights[neighbor] = left_weight
 
-            neighbor_row = work.setdefault(neighbor, {})
-            neighbor_row.pop(parent, None)
+        left_members = members[left]
+        right_members = members[right]
 
-            if left_weight > 0.0:
-                neighbor_row[left] = left_weight
+        record, _ = _build_merge_record(
+            left=left,
+            right=right,
+            parent=parent,
+            left_members=left_members,
+            right_members=right_members,
+            cross_weight=cross_weight,
+            internal_left=internal[left],
+            internal_right=internal[right],
+            parent_neighbors=parent_row,
+            left_weights=left_weights,
+        )
 
-            if right_weight > 0.0:
-                neighbor_row[right] = right_weight
+        new_internal = (
+            internal[left]
+            + internal[right]
+            + cross_weight
+        )
 
-        work.pop(left, None)
-        work.pop(right, None)
-        work[parent] = parent_row
+        # Retrait des deux noeuds fusionnés.
+        _remove_node(adjacency, left)
+        _remove_node(adjacency, right)
 
-        for neighbor in neighbors:
-            if neighbor in work:
-                work[neighbor].pop(left, None)
-                work[neighbor].pop(right, None)
+        internal.pop(left)
+        internal.pop(right)
+        members.pop(left)
+        members.pop(right)
 
-    return possible
+        # Création du nouveau supernoeud.
+        adjacency[parent] = {}
 
+        for neighbor, weight in parent_row.items():
+            _set_edge(adjacency, parent, neighbor, weight)
 
-def memory_metrics(
-    original: Mapping[int, Mapping[int, float]],
-    contraction: ContractionResult,
-) -> MemoryMetrics:
-    original_bytes = deep_sizeof(original)
-    coarse_bytes = deep_sizeof(contraction.coarse)
-    history_bytes = deep_sizeof(contraction.history)
+        internal[parent] = new_internal
+        members[parent] = tuple(
+            sorted(left_members + right_members)
+        )
 
-    total_state = deep_sizeof(
-        (original, contraction.coarse, contraction.history)
-    )
+        full_history.append(record)
 
-    try:
-        serialized_history_bytes = len(
-            pickle.dumps(
-                contraction.history,
-                protocol=pickle.HIGHEST_PROTOCOL,
+    # Allocation globale du budget.
+    remaining = memory_budget
+    stored_history: List[MergeRecord] = []
+
+    for record in full_history:
+        ratios = dict(record.split_ratios)
+
+        if remaining is None:
+            selected = ratios
+        elif remaining <= 0:
+            selected = {}
+        else:
+            selected_keys = sorted(ratios)[:remaining]
+            selected = {
+                key: ratios[key]
+                for key in selected_keys
+            }
+            remaining -= len(selected)
+
+        stored_history.append(
+            MergeRecord(
+                left=record.left,
+                right=record.right,
+                parent=record.parent,
+                left_members=record.left_members,
+                right_members=record.right_members,
+                cross_weight=record.cross_weight,
+                internal_left_ratio=record.internal_left_ratio,
+                split_ratios=selected,
             )
         )
-    except (pickle.PickleError, TypeError, AttributeError):
-        serialized_history_bytes = 0
 
-    mandatory_bytes = mandatory_metadata_size(
-        contraction.history
+    coarse = CoarseGraph(
+        adjacency=_copy_adjacency(adjacency),
+        internal=dict(internal),
+        members=dict(members),
+        original_size=original_size,
     )
 
-    stored = count_split_ratios(contraction.history)
-
-    possible = count_possible_split_ratios(
-        original,
-        contraction.history,
+    result = ContractionResult(
+        coarse=coarse,
+        history=tuple(stored_history),
+        memory_budget=memory_budget,
     )
 
-    # Une absence de limite signifie que le budget n'a pas
-    # supprimé de ratios. L'écart entre candidats théoriques
-    # et ratios stockés reste une estimation, pas une perte
-    # imputable au budget.
-    if contraction.memory_budget is None:
-        missing = 0
-    else:
-        missing = max(0, possible - stored)
-
-    return MemoryMetrics(
-        original_bytes=original_bytes,
-        coarse_bytes=coarse_bytes,
-        history_bytes=history_bytes,
-        total_state_bytes=total_state,
-        serialized_history_bytes=serialized_history_bytes,
-        mandatory_metadata_bytes=mandatory_bytes,
-        stored_split_ratios=stored,
-        possible_split_ratios=possible,
-        missing_split_ratios=missing,
+    final_weight = (
+        _graph_weight(coarse.adjacency)
+        + math.fsum(coarse.internal.values())
     )
+
+    if not math.isclose(
+        initial_weight,
+        final_weight,
+        rel_tol=1e-10,
+        abs_tol=1e-10,
+    ):
+        raise ArithmeticError(
+            "La contraction ne conserve pas le poids relationnel."
+        )
+
+    return result
 
 
 # ============================================================
-# STRUCTURAL VALIDATION
+# COARSE GRAPH VALIDATION
 # ============================================================
 
-def validate_contraction(
-    original: Mapping[int, Mapping[int, float]],
-    contraction: ContractionResult,
-) -> bool:
-    original_nodes = set(original)
-    coarse = contraction.coarse
+def _validate_coarse(coarse: CoarseGraph) -> None:
+    if not isinstance(coarse, CoarseGraph):
+        raise TypeError("coarse doit être un CoarseGraph.")
 
-    flattened_members = [
+    adjacency = _normalize_graph(coarse.adjacency)
+
+    if set(adjacency) != set(coarse.members):
+        raise ValueError(
+            "Les noeuds coarse et les partitions sont incompatibles."
+        )
+
+    if coarse.original_size < 1:
+        raise ValueError("original_size invalide.")
+
+    flattened = [
         node
         for group in coarse.members.values()
         for node in group
     ]
 
-    membership = set(flattened_members)
+    if len(flattened) != coarse.original_size:
+        raise ValueError("La partition ne couvre pas correctement les noeuds.")
 
-    partition_valid = (
-        membership == original_nodes
-        and len(flattened_members) == len(original_nodes)
+    if len(set(flattened)) != len(flattened):
+        raise ValueError("La partition contient des doublons.")
+
+    if any(not group for group in coarse.members.values()):
+        raise ValueError("Une partition ne peut pas être vide.")
+
+    _validate_internal(coarse.internal, coarse.members)
+
+
+# ============================================================
+# RECONSTRUCTION WITH HISTORY
+# ============================================================
+
+def reconstruct_with_history(
+    coarse: CoarseGraph,
+    history: Sequence[MergeRecord],
+) -> ReconstructionResult:
+    """
+    Inverse les fusions dans l'ordre chronologique inverse.
+
+    Sans ratio manquant, la reconstruction est exacte.
+    En présence d'un ratio manquant, une répartition 50/50
+    est utilisée et valid=False est retourné.
+    """
+
+    _validate_coarse(coarse)
+
+    adjacency = _copy_adjacency(coarse.adjacency)
+    internal = _validate_internal(
+        coarse.internal,
+        coarse.members,
     )
+    members = dict(coarse.members)
 
-    if not partition_valid:
-        return False
+    complete = True
 
-    if coarse.original_size != len(original_nodes):
-        return False
+    for record in reversed(tuple(history)):
+        left = record.left
+        right = record.right
+        parent = record.parent
 
-    expected_merges = (
-        len(original_nodes) - len(coarse.members)
-    )
+        if parent not in adjacency:
+            raise ValueError(
+                "L'historique ne correspond pas au graphe coarse."
+            )
 
-    if len(contraction.history) != expected_merges:
-        return False
+        if left in adjacency or right in adjacency:
+            raise ValueError(
+                "Identifiant enfant déjà présent pendant l'inversion."
+            )
 
-    for record in contraction.history:
-        if record.left == record.right:
-            return False
-
-        if record.parent in (record.left, record.right):
-            return False
-
-        if not math.isfinite(float(record.cross_weight)):
-            return False
-
-        if not math.isfinite(
-            float(record.internal_left_ratio)
+        if tuple(record.left_members + record.right_members) != tuple(
+            members[parent]
         ):
-            return False
+            if set(record.left_members + record.right_members) != set(
+                members[parent]
+            ):
+                raise ValueError("Métadonnées de partition incohérentes.")
 
-        for ratio in record.split_ratios.values():
-            value = float(ratio)
+        parent_neighbors = dict(adjacency[parent])
+        parent_internal = float(internal[parent])
 
-            if not math.isfinite(value):
-                return False
+        cross_weight = float(record.cross_weight)
 
-            if not 0.0 <= value <= 1.0:
-                return False
+        if not math.isfinite(cross_weight) or cross_weight < 0.0:
+            raise ValueError("cross_weight invalide.")
 
-    return True
+        internal_ratio = float(record.internal_left_ratio)
 
+        if (
+            not math.isfinite(internal_ratio)
+            or not 0.0 <= internal_ratio <= 1.0
+        ):
+            raise ValueError("internal_left_ratio invalide.")
 
-# ============================================================
-# AUDIT CASE
-# ============================================================
+        child_internal_total = parent_internal - cross_weight
 
-def audit_case(
-    number_of_nodes: int,
-    seed: int,
-    memory_budget: Optional[int],
-) -> AuditCase:
-    original = generate_synthetic_graph(
-        number_of_nodes=number_of_nodes,
-        seed=seed,
-    )
+        tolerance = 1e-10 * max(1.0, abs(parent_internal))
 
-    contraction = contract_graph(
-        original,
-        memory_budget=memory_budget,
-    )
+        if child_internal_total < -tolerance:
+            raise ValueError(
+                "Le poids interne est incompatible avec cross_weight."
+            )
 
-    original_weight = graph_total_weight(original)
-    aggregated_weight = coarse_total_weight(
-        contraction.coarse
-    )
+        child_internal_total = max(0.0, child_internal_total)
 
-    conservation_error = relative_conservation_error(
-        original_weight,
-        aggregated_weight,
-    )
+        internal_left = child_internal_total * internal_ratio
+        internal_right = child_internal_total - internal_left
 
-    partition_valid = validate_contraction(
-        original,
-        contraction,
-    )
+        _remove_node(adjacency, parent)
+        internal.pop(parent)
+        members.pop(parent)
 
-    history_result = reconstruct_with_history(
-        contraction.coarse,
-        contraction.history,
-    )
+        adjacency[left] = {}
+        adjacency[right] = {}
 
-    coarse_result = reconstruct_coarse_only(
-        contraction.coarse
-    )
+        internal[left] = internal_left
+        internal[right] = internal_right
 
-    history_metrics = reconstruction_metrics(
-        original,
-        history_result.adjacency,
-        history_result.valid,
-        True,
-    )
+        members[left] = tuple(record.left_members)
+        members[right] = tuple(record.right_members)
 
-    coarse_metrics = reconstruction_metrics(
-        original,
-        coarse_result.adjacency,
-        coarse_result.valid,
-        False,
-    )
+        _set_edge(
+            adjacency,
+            left,
+            right,
+            cross_weight,
+        )
 
-    memory = memory_metrics(original, contraction)
-
-    return AuditCase(
-        number_of_nodes=number_of_nodes,
-        seed=seed,
-        memory_budget=memory_budget,
-        original_weight=original_weight,
-        coarse_weight=aggregated_weight,
-        conservation_error=conservation_error,
-        partition_valid=partition_valid,
-        history_reconstruction=history_metrics,
-        coarse_reconstruction=coarse_metrics,
-        memory=memory,
-        history_length=len(contraction.history),
-        coarse_nodes=len(contraction.coarse.members),
-    )
-
-
-# ============================================================
-# CAMPAIGNS
-# ============================================================
-
-def run_campaign(
-    node_counts: Sequence[int] = (8, 12, 16, 24),
-    seeds: Sequence[int] = (11, 23, 37),
-    budgets: Sequence[Optional[int]] = (0, 8, 32, 128, None),
-) -> List[AuditCase]:
-    cases = []
-
-    for number_of_nodes in node_counts:
-        for seed in seeds:
-            for budget in budgets:
-                cases.append(
-                    audit_case(
-                        number_of_nodes,
-                        seed,
-                        budget,
-                    )
+        for neighbor, combined in parent_neighbors.items():
+            if neighbor not in adjacency:
+                raise ValueError(
+                    "Voisin absent pendant la reconstruction."
                 )
 
-    return cases
+            ratio = record.split_ratios.get(neighbor)
 
+            if ratio is None:
+                ratio = 0.5
+                complete = False
+            else:
+                ratio = float(ratio)
 
-def summarize_cases(
-    cases: Sequence[AuditCase],
-) -> AuditSummary:
-    if not cases:
-        return AuditSummary(
-            number_of_cases=0,
-            valid_partitions=0,
-            valid_history_reconstructions=0,
-            mean_conservation_error=0.0,
-            mean_history_relative_error=0.0,
-            mean_coarse_relative_error=0.0,
-            mean_total_state_bytes=0.0,
-            mean_serialized_history_bytes=0.0,
+                if (
+                    not math.isfinite(ratio)
+                    or not 0.0 <= ratio <= 1.0
+                ):
+                    raise ValueError("Ratio de séparation invalide.")
+
+            left_weight = combined * ratio
+            right_weight = combined - left_weight
+
+            if left_weight > 0.0:
+                _set_edge(
+                    adjacency,
+                    left,
+                    neighbor,
+                    left_weight,
+                )
+
+            if right_weight > 0.0:
+                _set_edge(
+                    adjacency,
+                    right,
+                    neighbor,
+                    right_weight,
+                )
+
+    expected_nodes = sorted(
+        node
+        for group in members.values()
+        for node in group
+    )
+
+    if len(expected_nodes) != coarse.original_size:
+        raise ValueError(
+            "La reconstruction ne retrouve pas le nombre initial de noeuds."
         )
 
-    count = len(cases)
+    if len(adjacency) != coarse.original_size:
+        raise ValueError(
+            "Nombre de noeuds reconstruits incorrect."
+        )
 
-    return AuditSummary(
-        number_of_cases=count,
-        valid_partitions=sum(
-            case.partition_valid for case in cases
-        ),
-        valid_history_reconstructions=sum(
-            case.history_reconstruction.valid for case in cases
-        ),
-        mean_conservation_error=math.fsum(
-            case.conservation_error for case in cases
-        ) / count,
-        mean_history_relative_error=math.fsum(
-            case.history_reconstruction.relative_error
-            for case in cases
-        ) / count,
-        mean_coarse_relative_error=math.fsum(
-            case.coarse_reconstruction.relative_error
-            for case in cases
-        ) / count,
-        mean_total_state_bytes=math.fsum(
-            case.memory.total_state_bytes for case in cases
-        ) / count,
-        mean_serialized_history_bytes=math.fsum(
-            case.memory.serialized_history_bytes
-            for case in cases
-        ) / count,
+    matrix = _adjacency_to_matrix(adjacency, expected_nodes)
+
+    return ReconstructionResult(
+        valid=complete,
+        adjacency=matrix,
+        nodes=tuple(expected_nodes),
     )
 
 
-def budget_sensitivity(
-    number_of_nodes: int = 16,
-    seed: int = 20261223,
-    budgets: Sequence[Optional[int]] = (
-        0, 4, 8, 16, 32, 64, None
-    ),
-) -> List[AuditCase]:
-    return [
-        audit_case(number_of_nodes, seed, budget)
-        for budget in budgets
+# ============================================================
+# COARSE-ONLY RECONSTRUCTION
+# ============================================================
+
+def reconstruct_coarse_only(
+    coarse: CoarseGraph,
+) -> ReconstructionResult:
+    """
+    Produit une reconstruction déterministe sans historique.
+
+    Les poids externes sont répartis uniformément entre les
+    paires de membres des deux supernoeuds.
+
+    Les poids internes sont répartis uniformément entre les
+    paires de membres appartenant au même supernoeud.
+
+    Cette reconstruction est une représentation distribuée,
+    pas une récupération des arêtes originales.
+    """
+
+    _validate_coarse(coarse)
+
+    nodes = tuple(sorted(
+        node
+        for group in coarse.members.values()
+        for node in group
+    ))
+
+    index = {
+        node: position
+        for position, node in enumerate(nodes)
+    }
+
+    size = len(nodes)
+
+    matrix = [
+        [0.0 for _ in range(size)]
+        for _ in range(size)
     ]
 
+    # Distribution des poids externes.
+    for left, neighbors in coarse.adjacency.items():
+        left_members = coarse.members[left]
 
-def compare_budget_monotonicity(
-    cases: Sequence[AuditCase],
-) -> bool:
-    ordered = sorted(
-        cases,
-        key=lambda case: (
-            math.inf
-            if case.memory_budget is None
-            else case.memory_budget
-        ),
-    )
+        for right, weight in neighbors.items():
+            if left >= right:
+                continue
 
-    errors = [
-        case.history_reconstruction.relative_error
-        for case in ordered
-    ]
+            right_members = coarse.members[right]
 
-    return all(
-        errors[index + 1] <= errors[index] + 1e-12
-        for index in range(len(errors) - 1)
-    )
-
-
-# ============================================================
-# REPORT
-# ============================================================
-
-def display_case(case: AuditCase) -> None:
-    print(
-        f"\nN={case.number_of_nodes} "
-        f"seed={case.seed} "
-        f"budget={case.memory_budget}"
-    )
-
-    print(f"  poids initial       : {case.original_weight:.10f}")
-    print(f"  poids coarse        : {case.coarse_weight:.10f}")
-    print(f"  erreur conservation : {case.conservation_error:.10e}")
-    print(f"  partition valide    : {case.partition_valid}")
-
-    print(
-        "  reconstruction historique : "
-        f"{case.history_reconstruction.relative_error:.10e}"
-    )
-
-    print(
-        "  reconstruction coarse    : "
-        f"{case.coarse_reconstruction.relative_error:.10e}"
-    )
-
-    print(
-        f"  mémoire totale      : "
-        f"{case.memory.total_state_bytes} octets"
-    )
-
-    print(
-        f"  historique pickle   : "
-        f"{case.memory.serialized_history_bytes} octets"
-    )
-
-    print(
-        f"  ratios stockés      : "
-        f"{case.memory.stored_split_ratios}"
-    )
-
-    print(
-        f"  ratios candidats    : "
-        f"{case.memory.possible_split_ratios}"
-    )
-
-    print(
-        f"  écart estimé        : "
-        f"{case.memory.missing_split_ratios}"
-    )
-
-
-def display_summary(summary: AuditSummary) -> None:
-    print("\n" + "=" * 64)
-    print("RELATIONAL CONTRACTION — CAMPAIGN SUMMARY")
-    print("=" * 64)
-
-    print(f"Cas audités                 : {summary.number_of_cases}")
-    print(f"Partitions valides          : {summary.valid_partitions}")
-
-    print(
-        "Reconstructions historiques : "
-        f"{summary.valid_history_reconstructions}"
-    )
-
-    print(
-        "Erreur moyenne conservation : "
-        f"{summary.mean_conservation_error:.10e}"
-    )
-
-    print(
-        "Erreur relative historique  : "
-        f"{summary.mean_history_relative_error:.10e}"
-    )
-
-    print(
-        "Erreur relative coarse-only : "
-        f"{summary.mean_coarse_relative_error:.10e}"
-    )
-
-    print(
-        "Mémoire totale moyenne      : "
-        f"{summary.mean_total_state_bytes:.2f} octets"
-    )
-
-    print(
-        "Historique sérialisé moyen  : "
-        f"{summary.mean_serialized_history_bytes:.2f} octets"
-    )
-
-
-def display_report(cases: Sequence[AuditCase]) -> None:
-    print("\n" + "=" * 64)
-    print("BIOFIELD MODEL — RELATIONAL CONTRACTION AUDIT")
-    print("=" * 64)
-
-    for case in cases:
-        display_case(case)
-
-    display_summary(summarize_cases(cases))
-
-
-# ============================================================
-# UNIT TESTS — 19 TESTS
-# ============================================================
-
-class TestRelationalContractionAudit(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        cls.original = generate_synthetic_graph(
-            number_of_nodes=10,
-            seed=20261223,
-        )
-
-        cls.contraction = contract_graph(
-            cls.original,
-            memory_budget=None,
-        )
-
-    def test_graph_weight_is_positive(self):
-        self.assertGreater(
-            graph_total_weight(self.original),
-            0.0,
-        )
-
-    def test_aggregate_weight_is_conserved(self):
-        original_weight = graph_total_weight(self.original)
-        aggregated_weight = coarse_total_weight(
-            self.contraction.coarse
-        )
-
-        self.assertLess(
-            relative_conservation_error(
-                original_weight,
-                aggregated_weight,
-            ),
-            1e-9,
-        )
-
-    def test_coarse_partition_contains_all_nodes(self):
-        flattened = [
-            node
-            for group in self.contraction.coarse.members.values()
-            for node in group
-        ]
-
-        self.assertEqual(
-            set(flattened),
-            set(self.original),
-        )
-
-    def test_history_has_expected_number_of_merges(self):
-        expected = (
-            len(self.original)
-            - len(self.contraction.coarse.members)
-        )
-
-        self.assertEqual(
-            len(self.contraction.history),
-            expected,
-        )
-
-    def test_full_history_reconstructs_original(self):
-        result = reconstruct_with_history(
-            self.contraction.coarse,
-            self.contraction.history,
-        )
-
-        self.assertTrue(result.valid)
-
-        metrics = reconstruction_metrics(
-            self.original,
-            result.adjacency,
-            result.valid,
-            True,
-        )
-
-        self.assertLess(metrics.relative_error, 1e-9)
-
-    def test_coarse_reconstruction_is_finite(self):
-        result = reconstruct_coarse_only(
-            self.contraction.coarse
-        )
-
-        values = [
-            value
-            for row in result.adjacency
-            for value in row
-        ]
-
-        self.assertTrue(
-            all(math.isfinite(value) for value in values)
-        )
-
-    def test_zero_budget_has_no_split_ratios(self):
-        contraction = contract_graph(
-            self.original,
-            memory_budget=0,
-        )
-
-        self.assertEqual(
-            count_split_ratios(contraction.history),
-            0,
-        )
-
-    def test_zero_budget_keeps_mandatory_records(self):
-        contraction = contract_graph(
-            self.original,
-            memory_budget=0,
-        )
-
-        self.assertEqual(
-            len(contraction.history),
-            max(
-                0,
-                len(self.original)
-                - len(contraction.coarse.members),
-            ),
-        )
-
-    def test_ratio_count_respects_budget(self):
-        budget = 8
-
-        contraction = contract_graph(
-            self.original,
-            memory_budget=budget,
-        )
-
-        self.assertLessEqual(
-            count_split_ratios(contraction.history),
-            budget,
-        )
-
-    def test_memory_metadata_is_nonzero(self):
-        size = mandatory_metadata_size(
-            self.contraction.history
-        )
-
-        self.assertGreater(size, 0)
-
-    def test_serialized_history_is_nonzero(self):
-        metrics = memory_metrics(
-            self.original,
-            self.contraction,
-        )
-
-        self.assertGreater(
-            metrics.serialized_history_bytes,
-            0,
-        )
-
-    def test_python_memory_is_nonzero(self):
-        metrics = memory_metrics(
-            self.original,
-            self.contraction,
-        )
-
-        self.assertGreater(
-            metrics.total_state_bytes,
-            0,
-        )
-
-    def test_unlimited_history_has_no_missing_ratios(self):
-        metrics = memory_metrics(
-            self.original,
-            self.contraction,
-        )
-
-        self.assertIsNone(
-            self.contraction.memory_budget
-        )
-
-        self.assertEqual(
-            metrics.missing_split_ratios,
-            0,
-        )
-
-    def test_contraction_validation_passes(self):
-        self.assertTrue(
-            validate_contraction(
-                self.original,
-                self.contraction,
-            )
-        )
-
-    def test_audit_case_returns_valid_metrics(self):
-        case = audit_case(
-            number_of_nodes=8,
-            seed=91,
-            memory_budget=None,
-        )
-
-        self.assertTrue(case.partition_valid)
-        self.assertGreaterEqual(case.conservation_error, 0.0)
-        self.assertGreater(case.memory.total_state_bytes, 0)
-
-    def test_campaign_summary_counts_cases(self):
-        cases = run_campaign(
-            node_counts=(6,),
-            seeds=(1, 2),
-            budgets=(0, None),
-        )
-
-        summary = summarize_cases(cases)
-
-        self.assertEqual(summary.number_of_cases, 4)
-
-    def test_budget_sensitivity_returns_all_budgets(self):
-        budgets = (0, 4, 8, None)
-
-        cases = budget_sensitivity(
-            number_of_nodes=8,
-            seed=17,
-            budgets=budgets,
-        )
-
-        self.assertEqual(len(cases), len(budgets))
-
-        self.assertEqual(
-            tuple(case.memory_budget for case in cases),
-            budgets,
-        )
-
-    def test_reconstruction_errors_are_nonnegative(self):
-        case = audit_case(
-            number_of_nodes=8,
-            seed=37,
-            memory_budget=0,
-        )
-
-        self.assertGreaterEqual(
-            case.history_reconstruction.absolute_error,
-            0.0,
-        )
-
-        self.assertGreaterEqual(
-            case.coarse_reconstruction.absolute_error,
-            0.0,
-        )
-
-    def test_matrix_metric_rejects_wrong_dimensions(self):
-        with self.assertRaises(ValueError):
-            reconstruction_metrics(
-                self.original,
-                ((0.0, 1.0),),
-                True,
-                False,
+            denominator = (
+                len(left_members) * len(right_members)
             )
 
+            if denominator <= 0:
+                continue
 
-# ============================================================
-# MAIN
-# ============================================================
+            distributed = float(weight) / denominator
 
-def main() -> None:
-    print("\nRunning relational contraction campaign...")
+            for source in left_members:
+                for target in right_members:
+                    i = index[source]
+                    j = index[target]
 
-    cases = run_campaign()
-    display_report(cases)
+                    matrix[i][j] += distributed
+                    matrix[j][i] += distributed
 
-    print("\nRunning budget sensitivity...")
+    # Distribution des poids internes.
+    for supernode, weight in coarse.internal.items():
+        group = coarse.members[supernode]
+        pair_count = len(group) * (len(group) - 1) // 2
 
-    sensitivity = budget_sensitivity()
+        if weight <= 0.0:
+            continue
 
-    for case in sensitivity:
-        display_case(case)
+        if pair_count == 0:
+            # Aucun lien interne représentable pour un singleton.
+            continue
 
-    print(
-        "\nBudget error monotonicity (descriptive): "
-        f"{compare_budget_monotonicity(sensitivity)}"
+        distributed = float(weight) / pair_count
+
+        for position, source in enumerate(group):
+            for target in group[position + 1:]:
+                i = index[source]
+                j = index[target]
+
+                matrix[i][j] += distributed
+                matrix[j][i] += distributed
+
+    result = tuple(
+        tuple(float(value) for value in row)
+        for row in matrix
     )
 
+    finite = all(
+        math.isfinite(value)
+        for row in result
+        for value in row
+    )
+
+    return ReconstructionResult(
+        valid=finite,
+        adjacency=result,
+        nodes=nodes,
+    )
+
+
+# ============================================================
+# MATRIX CONVERSION
+# ============================================================
+
+def _adjacency_to_matrix(
+    adjacency: Mapping[int, Mapping[int, float]],
+    nodes: Sequence[int],
+) -> Tuple[Tuple[float, ...], ...]:
+    ordered = tuple(nodes)
+
+    matrix = []
+
+    for source in ordered:
+        row = []
+
+        for target in ordered:
+            row.append(
+                float(adjacency.get(source, {}).get(target, 0.0))
+            )
+
+        matrix.append(tuple(row))
+
+    return tuple(matrix)
+
+
+# ============================================================
+# ADDITIONAL PUBLIC METRICS
+# ============================================================
+
+def contraction_weight(coarse: CoarseGraph) -> float:
+    """Poids total externe et interne du graphe contracté."""
+
+    return (
+        _graph_weight(coarse.adjacency)
+        + math.fsum(coarse.internal.values())
+    )
+
+
+def contraction_ratio(
+    original_nodes: int,
+    coarse_nodes: int,
+) -> float:
+    """Fraction de réduction du nombre de noeuds."""
+
+    if original_nodes < 1:
+        raise ValueError("original_nodes doit être >= 1.")
+
+    if not 0 <= coarse_nodes <= original_nodes:
+        raise ValueError("coarse_nodes invalide.")
+
+    return 1.0 - coarse_nodes / original_nodes
+
+
+# ============================================================
+# SELF-TESTS
+# ============================================================
 
 if __name__ == "__main__":
-    main()
+    import unittest
+
+    class TestRelationalContractionBenchmark(unittest.TestCase):
+
+        def test_synthetic_graph_is_connected(self):
+            graph = generate_synthetic_graph(12, 41)
+
+            visited = set()
+            stack = [0]
+
+            while stack:
+                node = stack.pop()
+
+                if node in visited:
+                    continue
+
+                visited.add(node)
+                stack.extend(
+                    neighbor
+                    for neighbor in graph[node]
+                    if neighbor not in visited
+                )
+
+            self.assertEqual(len(visited), 12)
+
+        def test_single_node(self):
+            graph = generate_synthetic_graph(1, 1)
+            result = contract_graph(graph)
+
+            self.assertEqual(len(result.coarse.members), 1)
+            self.assertEqual(len(result.history), 0)
+
+        def test_two_nodes(self):
+            graph = generate_synthetic_graph(2, 2)
+            result = contract_graph(graph)
+
+            self.assertEqual(len(result.coarse.members), 1)
+            self.assertEqual(len(result.history), 1)
+
+        def test_weight_conservation(self):
+            graph = generate_synthetic_graph(16, 12)
+            result = contract_graph(graph)
+
+            self.assertAlmostEqual(
+                _graph_weight(graph),
+                contraction_weight(result.coarse),
+                places=9,
+            )
+
+        def test_full_history_reconstruction(self):
+            graph = generate_synthetic_graph(12, 17)
+            result = contract_graph(graph)
+
+            reconstructed = reconstruct_with_history(
+                result.coarse,
+                result.history,
+            )
+
+            reference = _adjacency_to_matrix(
+                graph,
+                sorted(graph),
+            )
+
+            self.assertTrue(reconstructed.valid)
+            self.assertEqual(reconstructed.adjacency, reference)
+
+        def test_zero_budget(self):
+            graph = generate_synthetic_graph(10, 23)
+            result = contract_graph(graph, memory_budget=0)
+
+            self.assertEqual(
+                sum(len(r.split_ratios) for r in result.history),
+                0,
+            )
+
+        def test_budget_limit(self):
+            graph = generate_synthetic_graph(14, 31)
+            result = contract_graph(graph, memory_budget=8)
+
+            stored = sum(
+                len(record.split_ratios)
+                for record in result.history
+            )
+
+            self.assertLessEqual(stored, 8)
+
+        def test_missing_ratios_are_reported(self):
+            graph = generate_synthetic_graph(10, 37)
+            result = contract_graph(graph, memory_budget=0)
+
+            reconstructed = reconstruct_with_history(
+                result.coarse,
+                result.history,
+            )
+
+            self.assertFalse(reconstructed.valid)
+
+        def test_coarse_reconstruction_is_finite(self):
+            graph = generate_synthetic_graph(10, 43)
+            result = contract_graph(graph)
+
+            reconstructed = reconstruct_coarse_only(
+                result.coarse
+            )
+
+            self.assertTrue(reconstructed.valid)
+
+            self.assertTrue(
+                all(
+                    math.isfinite(value)
+                    for row in reconstructed.adjacency
+                    for value in row
+                )
+            )
+
+        def test_partition_is_complete(self):
+            graph = generate_synthetic_graph(15, 47)
+            result = contract_graph(graph)
+
+            flattened = [
+                node
+                for group in result.coarse.members.values()
+                for node in group
+            ]
+
+            self.assertEqual(set(flattened), set(graph))
+            self.assertEqual(len(flattened), len(graph))
+
+        def test_merge_count(self):
+            graph = generate_synthetic_graph(11, 53)
+            result = contract_graph(graph)
+
+            self.assertEqual(
+                len(result.history),
+                len(graph) - len(result.coarse.members),
+            )
+
+        def test_invalid_budget(self):
+            graph = generate_synthetic_graph(5, 59)
+
+            with self.assertRaises(ValueError):
+                contract_graph(graph, memory_budget=-1)
+
+        def test_asymmetric_graph_rejected(self):
+            graph = {
+                0: {1: 1.0},
+                1: {},
+            }
+
+            with self.assertRaises(ValueError):
+                contract_graph(graph)
+
+        def test_deterministic_generation(self):
+            first = generate_synthetic_graph(10, 61)
+            second = generate_synthetic_graph(10, 61)
+
+            self.assertEqual(first, second)
+
+        def test_deterministic_contraction(self):
+            graph = generate_synthetic_graph(10, 67)
+
+            first = contract_graph(graph)
+            second = contract_graph(graph)
+
+            self.assertEqual(first, second)
+
     unittest.main()
