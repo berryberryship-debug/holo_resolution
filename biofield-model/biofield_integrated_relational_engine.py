@@ -30,16 +30,16 @@ Dépendances : bibliothèque standard Python uniquement.
 CONVENTIONS
 -----------
 - Les flux du ledger sont simultanés sur chaque intervalle.
-- La mise à jour du ledger utilise un bilan d'Euler explicite.
+- Les sorties sont limitées par les stocks initiaux.
+- Les entrées du même intervalle ne financent pas les sorties.
+- La mise à jour du ledger est atomique.
 - "possible" module l'accessibilité effective.
-- "integrated" dans MemoryTrace est conservé comme variable
-  descriptive, sans effet implicite sur le kickback.
+- "integrated" dans MemoryTrace reste descriptif.
 - Le kickback retourne une probabilité déterministe.
-  L'échantillonnage aléatoire est une opération distincte.
-- Les distances du kickback sont euclidiennes dans un espace
-  dont les coordonnées doivent être préalablement normalisées.
-- La reconstruction de graphe utilise un historique exact
-  des ratios de séparation.
+- L'échantillonnage aléatoire est distinct.
+- Les distances euclidiennes supposent des coordonnées
+  préalablement normalisées.
+- La reconstruction utilise les ratios historiques.
 
 LIMITES
 -------
@@ -58,7 +58,14 @@ import sys
 import unittest
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 
 EPS = 1e-12
@@ -77,7 +84,10 @@ COMPARTMENTS = (
 # ============================================================
 
 def _finite(value: float, name: str) -> float:
-    value = float(value)
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
 
     if not math.isfinite(value):
         raise ValueError(f"{name} must be finite")
@@ -110,31 +120,36 @@ def close_scaled(
     abs_floor: float = ABS_FLOOR,
 ) -> bool:
     """
-    Comparaison avec tolérance liée à l'échelle.
+    Comparaison numérique avec tolérance relative et absolue.
 
-    La borne minimale absolue évite une comparaison trop
-    stricte autour de zéro.
+    La tolérance absolue protège les valeurs proches de zéro.
+    La tolérance relative suit l'échelle réelle des opérandes.
     """
 
     a = _finite(a, "a")
     b = _finite(b, "b")
+    rel_tol = _nonnegative(rel_tol, "rel_tol")
+    abs_floor = _nonnegative(abs_floor, "abs_floor")
 
-    scale = max(abs(a), abs(b), 1.0)
-
-    return abs(a - b) <= max(
+    tolerance = max(
         abs_floor,
-        rel_tol * scale,
+        rel_tol * max(abs(a), abs(b)),
     )
+
+    return abs(a - b) <= tolerance
 
 
 def _vector(
     values: Sequence[float],
     name: str,
 ) -> Tuple[float, ...]:
-    result = tuple(
-        _finite(value, name)
-        for value in values
-    )
+    try:
+        result = tuple(
+            _finite(value, name)
+            for value in values
+        )
+    except TypeError as exc:
+        raise ValueError(f"{name} must be a sequence") from exc
 
     if not result:
         raise ValueError(f"{name} cannot be empty")
@@ -149,7 +164,7 @@ def _vector(
 @dataclass
 class RelationalState:
     """
-    Quatre dimensions opérationnelles distinctes.
+    Dimensions opérationnelles distinctes.
 
     possible:
         admissibilité structurelle.
@@ -209,6 +224,9 @@ class RelationalState:
         di/dt =
             alpha*a_eff*(1-i)
             - beta*(1-a_eff)*i
+
+        Les paramètres sont des coefficients de modèle,
+        pas des constantes biologiques établies.
         """
 
         dt = _nonnegative(dt, "dt")
@@ -222,12 +240,16 @@ class RelationalState:
             - beta * (1.0 - a_eff) * self.integrated
         )
 
+        updated = self.integrated + dt * derivative
+
+        if not math.isfinite(updated):
+            raise ArithmeticError(
+                "Non-finite integration update"
+            )
+
         self.integrated = min(
             1.0,
-            max(
-                0.0,
-                self.integrated + dt * derivative,
-            ),
+            max(0.0, updated),
         )
 
     def reactivate(
@@ -236,12 +258,12 @@ class RelationalState:
         integration_gain: float = 0.0,
     ) -> None:
         """
-        Réactivation latente vers accessibilité effective.
+        Réactivation latente vers accessibilité.
 
-        Une possibilité nulle interdit le transfert vers
-        l'accessibilité.
+        Une possibilité nulle interdit le transfert.
 
-        L'intégration est une opération distincte.
+        integration_gain représente une fraction de
+        l'accessibilité effective transférée vers l'intégration.
         """
 
         activation = _unit_interval(
@@ -258,31 +280,26 @@ class RelationalState:
             return
 
         released = self.latent * activation
-
         self.latent -= released
-
         self.accessible = min(
             1.0,
             self.accessible + released,
         )
 
-        integrated_amount = (
-            self.effective_accessible
-            * integration_gain
-        )
+        effective = self.effective_accessible
+        integrated_amount = effective * integration_gain
 
         self.integrated = min(
             1.0,
             self.integrated + integrated_amount,
         )
 
-        if self.possible > 0.0:
-            self.accessible = max(
-                0.0,
-                self.accessible - (
-                    integrated_amount / self.possible
-                ),
-            )
+        # Le transfert porte sur l'accessibilité brute.
+        self.accessible = max(
+            0.0,
+            self.accessible
+            - integrated_amount / self.possible,
+        )
 
 
 # ============================================================
@@ -296,7 +313,11 @@ class HistoryEvent:
     label: str = ""
 
     def __post_init__(self):
-        _finite(self.time, "time")
+        object.__setattr__(
+            self,
+            "time",
+            _finite(self.time, "time"),
+        )
 
         object.__setattr__(
             self,
@@ -316,11 +337,8 @@ class PathHistory:
         label: str = "",
     ) -> None:
         event = HistoryEvent(
-            time=float(time),
-            input_vector=tuple(
-                float(value)
-                for value in input_vector
-            ),
+            time=time,
+            input_vector=tuple(input_vector),
             label=label,
         )
 
@@ -332,11 +350,7 @@ class PathHistory:
                     "History time must be nondecreasing"
                 )
 
-            expected_dimension = len(
-                previous.input_vector
-            )
-
-            if len(event.input_vector) != expected_dimension:
+            if len(event.input_vector) != len(previous.input_vector):
                 raise ValueError(
                     "History input dimensions must remain constant"
                 )
@@ -360,13 +374,9 @@ class PathHistory:
         if not self.events:
             return ()
 
-        dimension = self.dimension
-        result = [0.0] * dimension
+        result = [0.0] * self.dimension
 
-        for index, event in enumerate(
-            self.events,
-            start=1,
-        ):
+        for index, event in enumerate(self.events, start=1):
             for j, value in enumerate(event.input_vector):
                 result[j] += index * value
 
@@ -380,7 +390,7 @@ class PathHistory:
             raise ValueError("History dimensions differ")
 
         return math.sqrt(
-            sum(
+            math.fsum(
                 (x - y) ** 2
                 for x, y in zip(a, b)
             )
@@ -396,11 +406,11 @@ class MemoryTrace:
     """
     Trace mémorielle.
 
-    integrated est conservé comme variable descriptive.
-    Il ne module pas implicitement le kickback.
+    integrated reste une variable descriptive.
+    Elle ne module pas implicitement le kickback.
 
-    Les unités des coordonnées doivent être normalisées
-    avant utilisation de la distance euclidienne.
+    Les coordonnées doivent être normalisées avant
+    l'utilisation de la distance euclidienne.
     """
 
     trace_id: str
@@ -411,7 +421,7 @@ class MemoryTrace:
     gain: float = 1.0
 
     def __post_init__(self):
-        if not self.trace_id:
+        if not isinstance(self.trace_id, str) or not self.trace_id:
             raise ValueError("trace_id cannot be empty")
 
         self.vector = _vector(
@@ -450,12 +460,14 @@ def euclidean_distance(
     if len(a) != len(b):
         raise ValueError("Vector dimensions differ")
 
-    return math.sqrt(
+    distance = math.sqrt(
         math.fsum(
             (x - y) ** 2
             for x, y in zip(a, b)
         )
     )
+
+    return _finite(distance, "distance")
 
 
 def kickback_probability(
@@ -521,6 +533,8 @@ def sample_kickback(
 ) -> bool:
     """
     Tirage stochastique séparé du calcul de probabilité.
+
+    Un générateur fourni par l'appelant permet la reproductibilité.
     """
 
     generator = rng if rng is not None else random.Random()
@@ -555,9 +569,11 @@ class OpenLedger:
     Convention :
         Q(t+dt) = Q(t) + dt*(entrées-sorties+sources-pertes)
 
-    Les sorties ne sont pas limitées par le stock initial.
-    Le système vérifie uniquement que le bilan final
-    demeure non négatif.
+    Les sorties internes et externes cumulées d'un compartiment
+    ne peuvent dépasser son stock initial pendant l'intervalle.
+
+    Les entrées simultanées ne financent pas les sorties.
+    La mutation de l'objet n'a lieu qu'après validation complète.
 
     Les unités doivent être communes aux trois compartiments.
     """
@@ -609,13 +625,27 @@ class OpenLedger:
             for name in COMPARTMENTS
         }
 
-        # Flux internes simultanés.
-        for (source, destination), rate in flows.items():
+        outgoing = {
+            name: 0.0
+            for name in COMPARTMENTS
+        }
+
+        external_net = 0.0
+
+        # Validation et agrégation des flux internes.
+        for key, raw_rate in flows.items():
 
             if (
-                source not in delta
-                or destination not in delta
+                not isinstance(key, tuple)
+                or len(key) != 2
             ):
+                raise ValueError(
+                    "Flow keys must be (source, destination) pairs"
+                )
+
+            source, destination = key
+
+            if source not in delta or destination not in delta:
                 raise ValueError("Unknown compartment")
 
             if source == destination:
@@ -624,69 +654,118 @@ class OpenLedger:
                 )
 
             rate = _nonnegative(
-                rate,
+                raw_rate,
                 "flow rate",
             )
 
-            amount = rate * dt
+            amount = _finite(
+                rate * dt,
+                "flow amount",
+            )
 
+            outgoing[source] += amount
             delta[source] -= amount
             delta[destination] += amount
 
-        external_net = 0.0
-
         # Sources externes.
-        for name, rate in sources.items():
+        for name, raw_rate in sources.items():
 
             if name not in delta:
                 raise ValueError(
                     "Unknown source compartment"
                 )
 
-            amount = (
-                _nonnegative(rate, "source rate")
-                * dt
+            rate = _nonnegative(
+                raw_rate,
+                "source rate",
+            )
+
+            amount = _finite(
+                rate * dt,
+                "source amount",
             )
 
             delta[name] += amount
             external_net += amount
 
         # Pertes externes.
-        for name, rate in losses.items():
+        for name, raw_rate in losses.items():
 
             if name not in delta:
                 raise ValueError(
                     "Unknown loss compartment"
                 )
 
-            amount = (
-                _nonnegative(rate, "loss rate")
-                * dt
+            rate = _nonnegative(
+                raw_rate,
+                "loss rate",
             )
 
+            amount = _finite(
+                rate * dt,
+                "loss amount",
+            )
+
+            outgoing[name] += amount
             delta[name] -= amount
             external_net -= amount
 
+        # Validation des stocks avant toute mutation.
+        for name in COMPARTMENTS:
+
+            available = initial_values[name]
+            requested = outgoing[name]
+
+            tolerance = max(
+                ABS_FLOOR,
+                REL_TOL * max(
+                    abs(available),
+                    abs(requested),
+                ),
+            )
+
+            if requested > available + tolerance:
+                raise ValueError(
+                    f"Outgoing flow exceeds initial stock: {name}"
+                )
+
+        # Calcul complet des nouveaux soldes.
         updated = {}
 
         for name in COMPARTMENTS:
+
             value = initial_values[name] + delta[name]
 
-            if value < -EPS:
-                raise ValueError(
+            if not math.isfinite(value):
+                raise ArithmeticError(
+                    f"Non-finite final balance: {name}"
+                )
+
+            if value < -ABS_FLOOR:
+                raise ArithmeticError(
                     f"Negative final balance: {name}"
                 )
 
             updated[name] = max(0.0, value)
 
+        final_total = math.fsum(updated.values())
+        expected_total = initial_total + external_net
+        residual = final_total - expected_total
+
+        if not close_scaled(
+            final_total,
+            expected_total,
+            rel_tol=REL_TOL,
+            abs_floor=ABS_FLOOR,
+        ):
+            raise ArithmeticError(
+                "Ledger global balance is not conserved"
+            )
+
+        # Mutation atomique après validation.
         self.organism = updated["organism"]
         self.interface = updated["interface"]
         self.environment = updated["environment"]
-
-        final_total = self.total
-        expected_total = initial_total + external_net
-
-        residual = final_total - expected_total
 
         return LedgerResult(
             initial_total=initial_total,
@@ -714,8 +793,6 @@ class WeightedGraph:
 
     members :
         partition des nœuds originaux représentés.
-
-    La partition est exigée dès la construction.
     """
 
     adjacency: Dict[str, Dict[str, float]]
@@ -724,7 +801,7 @@ class WeightedGraph:
 
     def __post_init__(self):
 
-        if not self.adjacency:
+        if not isinstance(self.adjacency, Mapping) or not self.adjacency:
             raise ValueError(
                 "Graph must contain at least one node"
             )
@@ -739,20 +816,14 @@ class WeightedGraph:
                 "Node identifiers must be nonempty strings"
             )
 
-        extra_internal = set(self.internal) - nodes
-
-        if extra_internal:
+        if set(self.internal) - nodes:
             raise ValueError(
-                "Unknown internal-weight nodes: "
-                f"{sorted(extra_internal)}"
+                "Unknown internal-weight nodes"
             )
 
-        extra_members = set(self.members) - nodes
-
-        if extra_members:
+        if set(self.members) - nodes:
             raise ValueError(
-                "Unknown member nodes: "
-                f"{sorted(extra_members)}"
+                "Unknown member nodes"
             )
 
         normalized = {
@@ -767,7 +838,7 @@ class WeightedGraph:
                     "Adjacency entries must be mappings"
                 )
 
-            for neighbor, weight in neighbors.items():
+            for neighbor, raw_weight in neighbors.items():
 
                 if neighbor == node:
                     raise ValueError(
@@ -780,7 +851,7 @@ class WeightedGraph:
                     )
 
                 weight = _nonnegative(
-                    weight,
+                    raw_weight,
                     "edge weight",
                 )
 
@@ -791,7 +862,8 @@ class WeightedGraph:
         for node in nodes:
             for neighbor, weight in normalized[node].items():
 
-                reverse = normalized[neighbor].get(neighbor=node)
+                # Correction : dict.get reçoit une clé positionnelle.
+                reverse = normalized[neighbor].get(node)
 
                 if reverse is None:
                     raise ValueError(
@@ -805,7 +877,6 @@ class WeightedGraph:
 
         self.adjacency = normalized
 
-        # Poids internes.
         self.internal = {
             node: _nonnegative(
                 self.internal.get(node, 0.0),
@@ -814,7 +885,6 @@ class WeightedGraph:
             for node in nodes
         }
 
-        # Membres : chaque nœud doit représenter un groupe non vide.
         normalized_members = {}
 
         for node in nodes:
@@ -891,6 +961,17 @@ class WeightedGraph:
         original_nodes: Sequence[str],
     ) -> bool:
 
+        original = tuple(original_nodes)
+
+        if any(
+            not isinstance(node, str) or not node
+            for node in original
+        ):
+            return False
+
+        if len(original) != len(set(original)):
+            return False
+
         flattened = [
             member
             for group in self.members.values()
@@ -899,7 +980,7 @@ class WeightedGraph:
 
         return (
             len(flattened) == len(set(flattened))
-            and set(flattened) == set(original_nodes)
+            and set(flattened) == set(original)
         )
 
 
@@ -936,6 +1017,9 @@ def contract_graph(
     target_nodes: int = 1,
 ) -> ContractionResult:
 
+    if not isinstance(target_nodes, int) or isinstance(target_nodes, bool):
+        raise ValueError("target_nodes must be an integer")
+
     if target_nodes < 1:
         raise ValueError(
             "target_nodes must be >= 1"
@@ -952,7 +1036,6 @@ def contract_graph(
     original_weight = coarse.total_weight
 
     history: List[MergeRecord] = []
-
     step = 0
 
     while len(coarse.adjacency) > target_nodes:
@@ -1098,6 +1181,11 @@ def reconstruct_with_history(
                 "Missing merge parent"
             )
 
+        if record.left in graph.adjacency or record.right in graph.adjacency:
+            raise ArithmeticError(
+                "Merge child already exists before reconstruction"
+            )
+
         parent_neighbors = dict(
             graph.adjacency[parent]
         )
@@ -1118,9 +1206,48 @@ def reconstruct_with_history(
                 "Merge parent internal weight is inconsistent"
             )
 
+        expected_members = (
+            record.left_members
+            + record.right_members
+        )
+
+        if graph.members[parent] != expected_members:
+            raise ArithmeticError(
+                "Merge parent member partition is inconsistent"
+            )
+
         if set(parent_neighbors) != set(record.split_ratios):
             raise ArithmeticError(
                 "Merge history neighbor set is inconsistent"
+            )
+
+        if record.left_members and record.right_members:
+            if set(record.left_members) & set(record.right_members):
+                raise ArithmeticError(
+                    "Merge child member groups overlap"
+                )
+
+        # Vérifier les ratios avant toute mutation.
+        checked_ratios = {}
+
+        for neighbor in parent_neighbors:
+
+            ratio = _unit_interval(
+                record.split_ratios[neighbor],
+                "split ratio",
+            )
+
+            checked_ratios[neighbor] = ratio
+
+        # Vérification du bilan parent = gauche + droite + croisement.
+        if not close_scaled(
+            parent_internal,
+            record.internal_left
+            + record.internal_right
+            + record.cross_weight,
+        ):
+            raise ArithmeticError(
+                "Parent weight decomposition failed"
             )
 
         del graph.adjacency[parent]
@@ -1130,52 +1257,28 @@ def reconstruct_with_history(
         graph.adjacency[record.left] = {}
         graph.adjacency[record.right] = {}
 
-        graph.internal[record.left] = (
-            record.internal_left
-        )
+        graph.internal[record.left] = record.internal_left
+        graph.internal[record.right] = record.internal_right
 
-        graph.internal[record.right] = (
-            record.internal_right
-        )
-
-        graph.members[record.left] = (
-            record.left_members
-        )
-
-        graph.members[record.right] = (
-            record.right_members
-        )
+        graph.members[record.left] = record.left_members
+        graph.members[record.right] = record.right_members
 
         for neighbor, total in parent_neighbors.items():
 
-            ratio = _unit_interval(
-                record.split_ratios[neighbor],
-                "split ratio",
-            )
+            ratio = checked_ratios[neighbor]
 
             left_weight = total * ratio
             right_weight = total - left_weight
 
             if left_weight > 0.0:
-                graph.adjacency[record.left][neighbor] = (
-                    left_weight
-                )
-
-                graph.adjacency[neighbor][record.left] = (
-                    left_weight
-                )
+                graph.adjacency[record.left][neighbor] = left_weight
+                graph.adjacency[neighbor][record.left] = left_weight
 
             if right_weight > 0.0:
-                graph.adjacency[record.right][neighbor] = (
-                    right_weight
-                )
-
-                graph.adjacency[neighbor][record.right] = (
-                    right_weight
-                )
+                graph.adjacency[record.right][neighbor] = right_weight
+                graph.adjacency[neighbor][record.right] = right_weight
 
         if record.cross_weight > 0.0:
-
             graph.adjacency[record.left][record.right] = (
                 record.cross_weight
             )
@@ -1184,9 +1287,7 @@ def reconstruct_with_history(
                 record.cross_weight
             )
 
-    if not graph.validate_partition(
-        result.original_nodes
-    ):
+    if not graph.validate_partition(result.original_nodes):
         raise ArithmeticError(
             "Invalid reconstructed partition"
         )
@@ -1210,16 +1311,21 @@ def graph_reconstruction_error(
     if set(original.nodes) != set(reconstructed.nodes):
         return math.inf
 
-    numerator = 0.0
-    denominator = 0.0
+    numerator_terms = []
+    denominator_terms = []
 
     for node in original.nodes:
 
         a_internal = original.internal[node]
         b_internal = reconstructed.internal[node]
 
-        numerator += abs(a_internal - b_internal)
-        denominator += abs(a_internal)
+        numerator_terms.append(
+            abs(a_internal - b_internal)
+        )
+
+        denominator_terms.append(
+            abs(a_internal)
+        )
 
         for neighbor in original.nodes:
 
@@ -1234,8 +1340,11 @@ def graph_reconstruction_error(
                 neighbor, 0.0
             )
 
-            numerator += abs(a - b)
-            denominator += abs(a)
+            numerator_terms.append(abs(a - b))
+            denominator_terms.append(abs(a))
+
+    numerator = math.fsum(numerator_terms)
+    denominator = math.fsum(denominator_terms)
 
     if denominator <= ABS_FLOOR:
         return (
@@ -1258,6 +1367,7 @@ def mutual_information(
     Information mutuelle discrète en bits.
 
     Les états de probabilité nulle sont autorisés.
+    La distribution doit être normalisée.
     """
 
     if not joint:
@@ -1267,15 +1377,12 @@ def mutual_information(
 
     px: Dict[str, float] = {}
     py: Dict[str, float] = {}
-
+    probabilities = {}
     total = 0.0
 
     for key, raw_probability in joint.items():
 
-        if (
-            not isinstance(key, tuple)
-            or len(key) != 2
-        ):
+        if not isinstance(key, tuple) or len(key) != 2:
             raise ValueError(
                 "Joint keys must be pairs"
             )
@@ -1287,9 +1394,9 @@ def mutual_information(
             "joint probability",
         )
 
+        probabilities[key] = probability
         px[x] = px.get(x, 0.0) + probability
         py[y] = py.get(y, 0.0) + probability
-
         total += probability
 
     if not close_scaled(total, 1.0):
@@ -1297,17 +1404,14 @@ def mutual_information(
             "Joint distribution must sum to one"
         )
 
-    # Une normalisation automatique n'est pas appliquée :
-    # la distribution fournie doit être normalisée.
-    if total != 1.0:
-        if abs(total - 1.0) > 1e-14:
-            raise ValueError(
-                "Joint distribution normalization error"
-            )
+    if abs(total - 1.0) > 1e-14:
+        raise ValueError(
+            "Joint distribution normalization error"
+        )
 
     information = 0.0
 
-    for (x, y), probability in joint.items():
+    for (x, y), probability in probabilities.items():
 
         if probability <= 0.0:
             continue
@@ -1339,48 +1443,53 @@ def _validate_square_matrix(
     matrix: Sequence[Sequence[float]],
 ) -> List[List[float]]:
 
-    matrix = [
-        [
-            _finite(value, "matrix element")
-            for value in row
+    try:
+        result = [
+            [
+                _finite(value, "matrix element")
+                for value in row
+            ]
+            for row in matrix
         ]
-        for row in matrix
-    ]
+    except TypeError as exc:
+        raise ValueError(
+            "Matrix must be a sequence of rows"
+        ) from exc
 
-    n = len(matrix)
+    n = len(result)
 
     if n == 0:
         raise ValueError(
             "Matrix cannot be empty"
         )
 
-    if any(len(row) != n for row in matrix):
+    if any(len(row) != n for row in result):
         raise ValueError(
             "Matrix must be square"
         )
 
     for i in range(n):
-        for j in range(n):
+        for j in range(i + 1, n):
 
             if not close_scaled(
-                matrix[i][j],
-                matrix[j][i],
+                result[i][j],
+                result[j][i],
             ):
                 raise ValueError(
                     "Matrix must be symmetric"
                 )
 
-    # Symétrisation numérique après contrôle.
+    # Symétrisation après validation de la tolérance.
     for i in range(n):
         for j in range(i + 1, n):
             average = (
-                matrix[i][j] + matrix[j][i]
+                result[i][j] + result[j][i]
             ) / 2.0
 
-            matrix[i][j] = average
-            matrix[j][i] = average
+            result[i][j] = average
+            result[j][i] = average
 
-    return matrix
+    return result
 
 
 def cholesky_logdet(
@@ -1388,6 +1497,8 @@ def cholesky_logdet(
 ) -> float:
     """
     log(det(G)) par décomposition de Cholesky.
+
+    Une matrice strictement positive définie est exigée.
     """
 
     matrix = _validate_square_matrix(matrix)
@@ -1412,7 +1523,7 @@ def cholesky_logdet(
 
             if i == j:
 
-                if value <= 0.0:
+                if value <= 0.0 or not math.isfinite(value):
                     raise ValueError(
                         "Metric must be positive definite"
                     )
@@ -1442,7 +1553,14 @@ def riemannian_volume_element(
 
     logdet = cholesky_logdet(metric)
 
-    return math.exp(0.5 * logdet)
+    try:
+        value = math.exp(0.5 * logdet)
+    except OverflowError as exc:
+        raise ArithmeticError(
+            "Riemannian volume element overflow"
+        ) from exc
+
+    return _finite(value, "volume element")
 
 
 def riemannian_volume(
@@ -1478,9 +1596,7 @@ class EngineAudit:
             "ledger_residual": self.ledger_residual,
             "graph_weight_residual": self.graph_weight_residual,
             "reconstruction_error": self.reconstruction_error,
-            "mutual_information_bits": (
-                self.mutual_information_bits
-            ),
+            "mutual_information_bits": self.mutual_information_bits,
             "relational_volume": self.relational_volume,
         }
 
@@ -1599,13 +1715,8 @@ class TestRelationalState(unittest.TestCase):
                 beta=0.2,
             )
 
-        self.assertGreaterEqual(
-            state.integrated, 0.0
-        )
-
-        self.assertLessEqual(
-            state.integrated, 1.0
-        )
+        self.assertGreaterEqual(state.integrated, 0.0)
+        self.assertLessEqual(state.integrated, 1.0)
 
     def test_reactivation(self):
         state = RelationalState(
@@ -1613,17 +1724,10 @@ class TestRelationalState(unittest.TestCase):
             latent=0.8,
         )
 
-        state.reactivate(
-            activation=0.5,
-        )
+        state.reactivate(activation=0.5)
 
-        self.assertAlmostEqual(
-            state.latent, 0.4
-        )
-
-        self.assertGreater(
-            state.accessible, 0.0
-        )
+        self.assertAlmostEqual(state.latent, 0.4)
+        self.assertGreater(state.accessible, 0.0)
 
     def test_impossible_state_does_not_reactivate(self):
         state = RelationalState(
@@ -1631,13 +1735,9 @@ class TestRelationalState(unittest.TestCase):
             latent=0.8,
         )
 
-        state.reactivate(
-            activation=1.0,
-        )
+        state.reactivate(activation=1.0)
 
-        self.assertAlmostEqual(
-            state.latent, 0.8
-        )
+        self.assertAlmostEqual(state.latent, 0.8)
 
 
 class TestHistory(unittest.TestCase):
@@ -1652,9 +1752,7 @@ class TestHistory(unittest.TestCase):
         second.append(0.0, (0.0, 1.0))
         second.append(1.0, (1.0, 0.0))
 
-        self.assertGreater(
-            first.compare(second), 0.0
-        )
+        self.assertGreater(first.compare(second), 0.0)
 
     def test_time_order_validation(self):
         history = PathHistory()
@@ -1672,10 +1770,7 @@ class TestHistory(unittest.TestCase):
 
     def test_empty_history(self):
         history = PathHistory()
-
-        self.assertEqual(
-            history.cumulative_signature(), ()
-        )
+        self.assertEqual(history.cumulative_signature(), ())
 
 
 class TestKickback(unittest.TestCase):
@@ -1695,13 +1790,8 @@ class TestKickback(unittest.TestCase):
             stimulus=(0.1, 0.1),
         )
 
-        self.assertGreaterEqual(
-            probability, 0.0
-        )
-
-        self.assertLessEqual(
-            probability, 1.0
-        )
+        self.assertGreaterEqual(probability, 0.0)
+        self.assertLessEqual(probability, 1.0)
 
     def test_distance_reduces_response(self):
         near = kickback_probability(
@@ -1765,11 +1855,7 @@ class TestKickback(unittest.TestCase):
 class TestOpenLedger(unittest.TestCase):
 
     def test_internal_conservation(self):
-        ledger = OpenLedger(
-            10.0,
-            2.0,
-            8.0,
-        )
+        ledger = OpenLedger(10.0, 2.0, 8.0)
 
         result = ledger.advance(
             dt=1.0,
@@ -1779,66 +1865,50 @@ class TestOpenLedger(unittest.TestCase):
             },
         )
 
-        self.assertAlmostEqual(
-            result.residual, 0.0
-        )
-
-        self.assertAlmostEqual(
-            result.initial_total, 20.0
-        )
-
-        self.assertAlmostEqual(
-            result.final_total, 20.0
-        )
+        self.assertAlmostEqual(result.residual, 0.0)
+        self.assertAlmostEqual(result.initial_total, 20.0)
+        self.assertAlmostEqual(result.final_total, 20.0)
 
     def test_open_system_balance(self):
-        ledger = OpenLedger(
-            10.0,
-            0.0,
-            0.0,
-        )
+        ledger = OpenLedger(10.0, 0.0, 0.0)
 
         result = ledger.advance(
             dt=2.0,
             flows={},
-            sources={
-                "interface": 3.0,
-            },
-            losses={
-                "organism": 1.0,
-            },
+            sources={"interface": 3.0},
+            losses={"organism": 1.0},
         )
 
-        self.assertAlmostEqual(
-            result.expected_total, 14.0
-        )
-
-        self.assertAlmostEqual(
-            result.final_total, 14.0
-        )
+        self.assertAlmostEqual(result.expected_total, 14.0)
+        self.assertAlmostEqual(result.final_total, 14.0)
 
     def test_simultaneous_flow_convention(self):
+        """
+        Les flux simultanés ne peuvent pas emprunter au stock
+        qui sera reçu pendant le même intervalle.
+
+        L'environnement possède 1 unité mais tente d'en sortir 2.
+        L'opération doit échouer sans modifier le ledger.
+        """
+
         ledger = OpenLedger(
             organism=1.0,
             interface=0.0,
             environment=1.0,
         )
 
-        result = ledger.advance(
-            dt=1.0,
-            flows={
-                ("organism", "interface"): 2.0,
-                ("environment", "organism"): 2.0,
-            },
-        )
+        before = ledger.values()
 
-        self.assertAlmostEqual(
-            result.final_total, 2.0
-        )
+        with self.assertRaises(ValueError):
+            ledger.advance(
+                dt=1.0,
+                flows={
+                    ("organism", "interface"): 2.0,
+                    ("environment", "organism"): 2.0,
+                },
+            )
 
-        self.assertAlmostEqual(
-            result.residual, 0.0
-        )
+        self.assertEqual(ledger.values(), before)
 
     def test_negative_source_rejected(self):
         ledger = OpenLedger(1.0, 1.0, 1.0)
@@ -1847,9 +1917,7 @@ class TestOpenLedger(unittest.TestCase):
             ledger.advance(
                 dt=1.0,
                 flows={},
-                sources={
-                    "organism": -1.0,
-                },
+                sources={"organism": -1.0},
             )
 
     def test_negative_loss_rejected(self):
@@ -1859,9 +1927,7 @@ class TestOpenLedger(unittest.TestCase):
             ledger.advance(
                 dt=1.0,
                 flows={},
-                losses={
-                    "organism": -1.0,
-                },
+                losses={"organism": -1.0},
             )
 
     def test_zero_dt(self):
@@ -1874,9 +1940,7 @@ class TestOpenLedger(unittest.TestCase):
             },
         )
 
-        self.assertAlmostEqual(
-            result.final_total, 6.0
-        )
+        self.assertAlmostEqual(result.final_total, 6.0)
 
     def test_very_small_and_large_rates(self):
         small = OpenLedger(1.0, 1.0, 1.0)
@@ -1888,9 +1952,7 @@ class TestOpenLedger(unittest.TestCase):
             },
         )
 
-        self.assertTrue(
-            math.isfinite(result_small.residual)
-        )
+        self.assertTrue(math.isfinite(result_small.residual))
 
         large = OpenLedger(1e12, 1e12, 1e12)
 
@@ -1901,9 +1963,7 @@ class TestOpenLedger(unittest.TestCase):
             },
         )
 
-        self.assertTrue(
-            math.isfinite(result_large.final_total)
-        )
+        self.assertTrue(math.isfinite(result_large.final_total))
 
 
 class TestWeightedGraph(unittest.TestCase):
@@ -1937,9 +1997,7 @@ class TestWeightedGraph(unittest.TestCase):
     def test_foreign_internal_key_rejected(self):
         with self.assertRaises(ValueError):
             WeightedGraph(
-                adjacency={
-                    "A": {},
-                },
+                adjacency={"A": {}},
                 internal={
                     "A": 1.0,
                     "ghost": 2.0,
@@ -1949,9 +2007,7 @@ class TestWeightedGraph(unittest.TestCase):
     def test_foreign_member_key_rejected(self):
         with self.assertRaises(ValueError):
             WeightedGraph(
-                adjacency={
-                    "A": {},
-                },
+                adjacency={"A": {}},
                 members={
                     "A": ("A",),
                     "ghost": ("G",),
@@ -1983,20 +2039,11 @@ class TestWeightedGraph(unittest.TestCase):
             },
         )
 
-        result = contract_graph(
-            graph,
-            target_nodes=1,
-        )
-
-        reconstructed = reconstruct_with_history(
-            result
-        )
+        result = contract_graph(graph, target_nodes=1)
+        reconstructed = reconstruct_with_history(result)
 
         self.assertLess(
-            graph_reconstruction_error(
-                graph,
-                reconstructed,
-            ),
+            graph_reconstruction_error(graph, reconstructed),
             1e-10,
         )
 
@@ -2008,11 +2055,7 @@ class TestWeightedGraph(unittest.TestCase):
             }
         )
 
-        result = contract_graph(
-            graph,
-            target_nodes=1,
-        )
-
+        result = contract_graph(graph, target_nodes=1)
         result.history[0].cross_weight = 5.0
 
         with self.assertRaises(ArithmeticError):
@@ -2078,9 +2121,7 @@ class TestGraphContraction(unittest.TestCase):
             target_nodes=1,
         )
 
-        reconstructed = reconstruct_with_history(
-            result
-        )
+        reconstructed = reconstruct_with_history(result)
 
         error = graph_reconstruction_error(
             self.graph,
@@ -2091,9 +2132,7 @@ class TestGraphContraction(unittest.TestCase):
 
     def test_single_node_graph(self):
         graph = WeightedGraph(
-            adjacency={
-                "A": {},
-            }
+            adjacency={"A": {}}
         )
 
         result = contract_graph(
@@ -2101,9 +2140,7 @@ class TestGraphContraction(unittest.TestCase):
             target_nodes=1,
         )
 
-        self.assertEqual(
-            len(result.history), 0
-        )
+        self.assertEqual(len(result.history), 0)
 
     def test_invalid_target_rejected(self):
         with self.assertRaises(ValueError):
@@ -2329,12 +2366,11 @@ def print_report() -> None:
     print("\nREFERENCE AUDIT")
 
     for name, value in audit.as_dict().items():
-        print(
-            f"{name:34s}: {value:.12g}"
-        )
+        print(f"{name:34s}: {value:.12g}")
 
     print("\nMODEL CONVENTIONS")
-    print("- Ledger : flux simultanés, Euler explicite.")
+    print("- Ledger : flux simultanés, sorties limitées au stock initial.")
+    print("- Ledger : validation atomique avant mutation.")
     print("- Possible : contrainte de l'accessibilité effective.")
     print("- MemoryTrace.integrated : champ descriptif.")
     print("- Kickback : probabilité déterministe.")
@@ -2360,9 +2396,7 @@ def print_report() -> None:
 def main() -> int:
 
     parser = argparse.ArgumentParser(
-        description=(
-            "BIOFIELD Integrated Relational Engine"
-        )
+        description="BIOFIELD Integrated Relational Engine"
     )
 
     parser.add_argument(
