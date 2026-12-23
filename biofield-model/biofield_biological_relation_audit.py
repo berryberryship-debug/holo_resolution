@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 BIOFIELD MODEL
-AUDIT DE RELATION BIOLOGIQUE — VERSION 4.3
+AUDIT DE RELATION BIOLOGIQUE — VERSION 4.4
 
 Auteur : Xioranne Lessard
 Laboratoire : Axiomes Base Labs
@@ -72,6 +72,15 @@ CORRECTIFS v4.3 (audit statique v4.2)
     négatives et met à l'échelle via un CV heuristique de 5 %.
 25. test_06 renforcé + 17 tests de régression v4.3 ajoutés.
 
+CORRECTIFS v4.4
+---------------
+26. detrend_smoothness_priors() : les séries courtes sont maintenant
+    résolues conformément à (I + lambda² D2ᵀD2), y compris n=3 et n=4 ;
+    lambda=0 renvoie toujours le résidu nul.
+27. Test de régression pour les séries courtes ajouté.
+28. Exécution directe fiabilisée : le dossier matplotlib n'occulte plus
+    le module standard collections lorsque ce fichier est lancé comme script.
+
 DISTINCTION DES INDICES
 -----------------------
 phi_k = r_k ** 2
@@ -108,6 +117,21 @@ Dépendances : stdlib Python + numpy (optionnel).
 
 from __future__ import annotations
 
+# Exécuté directement depuis ``matplotlib/``, ce fichier placerait ce
+# répertoire avant la bibliothèque standard et ferait importer
+# ``matplotlib/collections.py`` à la place de ``collections``. Cette
+# normalisation ne s'applique pas lors d'un import comme module.
+if __name__ == "__main__":
+    import os
+    import sys
+
+    _SCRIPT_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [
+        entry
+        for entry in sys.path
+        if os.path.abspath(entry or os.curdir) != _SCRIPT_DIRECTORY
+    ]
+
 import cmath
 import math
 import random
@@ -128,7 +152,7 @@ except ImportError:  # pragma: no cover
 # PARAMÈTRES
 # ===========================================================================
 
-VERSION = "4.3"
+VERSION = "4.4"
 
 EPSILON = 1e-12
 
@@ -725,19 +749,26 @@ def detrend_smoothness_priors(
     y = np.asarray(y_list, dtype=float)
     n = len(y)
 
-    if n < 5:
-        return y.tolist()
-
     if lam == 0.0:
+        return [0.0] * n
+
+    # Pour n < 3, l'opérateur de seconde différence est vide :
+    # z = y et le résidu y - z est nul.
+    if n < 3:
         return [0.0] * n
 
     lam2 = lam * lam
 
     a = np.full(n, 1.0 + 6.0 * lam2, dtype=float)
     a[0] = 1.0 + lam2
-    a[1] = 1.0 + 5.0 * lam2
-    a[n - 2] = 1.0 + 5.0 * lam2
     a[n - 1] = 1.0 + lam2
+
+    if n == 3:
+        # D2 = [1, -2, 1], donc diag(D2.T @ D2) = [1, 4, 1].
+        a[1] = 1.0 + 4.0 * lam2
+    else:
+        a[1] = 1.0 + 5.0 * lam2
+        a[n - 2] = 1.0 + 5.0 * lam2
 
     b = np.full(n - 1, -4.0 * lam2, dtype=float)
     b[0] = -2.0 * lam2
@@ -4443,6 +4474,26 @@ class TestBiologicalRelationV43(unittest.TestCase):
             )
 
 
+class TestBiologicalRelationV44(unittest.TestCase):
+    def test_detrend_smoothness_priors_short_series_exact(self):
+        lam = 10.0
+
+        for values in ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 1.0]):
+            y = np.asarray(values, dtype=float)
+            d2 = np.diff(np.eye(len(y)), n=2, axis=0)
+            expected = y - np.linalg.solve(
+                np.eye(len(y)) + lam ** 2 * d2.T @ d2,
+                y,
+            )
+            actual = detrend_smoothness_priors(values, lambda_=lam)
+            self.assertTrue(np.allclose(actual, expected, atol=1e-10))
+
+        self.assertEqual(
+            detrend_smoothness_priors([3.0, 4.0], lambda_=0.0),
+            [0.0, 0.0],
+        )
+
+
 # ===========================================================================
 # EXÉCUTION
 # ===========================================================================
@@ -4461,6 +4512,9 @@ def run_tests() -> None:
     )
     suite.addTests(
         loader.loadTestsFromTestCase(TestBiologicalRelationV43)
+    )
+    suite.addTests(
+        loader.loadTestsFromTestCase(TestBiologicalRelationV44)
     )
 
     result = unittest.TextTestRunner(verbosity=2).run(suite)
