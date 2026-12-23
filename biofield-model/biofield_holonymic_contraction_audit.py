@@ -4,7 +4,7 @@
 BIOFIELD MODEL — Holonymic Contraction, Energy Audit & Associative Reactivation
 Author: Xioranne Lessard
 Laboratory: Axiomes Base Labs
-Version: Unified Engine v2.1 (Robust Audited Edition)
+Version: Unified Engine v2.2 (Audited Corrections)
 
 Architecture (4 layers)
 -----------------------
@@ -232,7 +232,7 @@ class PiecewiseLogGradient:
         dist = require_nonnegative(distance_m, "distance_m")
         active_grad = self.segments[0][1]
         for start, grad in self.segments:
-            if dist >= start - _FLOAT_TOL:
+            if dist >= start:
                 active_grad = grad
             else:
                 break
@@ -457,6 +457,8 @@ class EnergyProfile:
     initial_energy: float
     baseline_loss_per_m: float
     kappa0: float
+    # If supplied, this is validated against h0_m ** dimensions at use time.
+    # It remains optional for backward compatibility.
     initial_cell_volume: Optional[float] = None
     beta: float = 1.0
 
@@ -467,6 +469,37 @@ class EnergyProfile:
         if self.initial_cell_volume is not None:
             object.__setattr__(self, "initial_cell_volume", require_positive(self.initial_cell_volume, "initial_cell_volume"))
         object.__setattr__(self, "beta", require_nonnegative(self.beta, "beta"))
+
+
+def _effective_initial_cell_volume(
+    profile: EnergyProfile,
+    h0_m: float,
+    dimensions: int,
+) -> float:
+    """Return the geometric V0 and reject an inconsistent supplied value."""
+    try:
+        geometric_v0 = h0_m ** dimensions
+    except OverflowError as exc:
+        raise OverflowError("effective initial cell volume overflowed") from exc
+
+    if not math.isfinite(geometric_v0) or geometric_v0 <= 0.0:
+        raise OverflowError(
+            "effective initial cell volume must be positive and finite"
+        )
+
+    supplied_v0 = profile.initial_cell_volume
+    if supplied_v0 is not None and not math.isclose(
+        supplied_v0,
+        geometric_v0,
+        rel_tol=1e-12,
+        abs_tol=0.0,
+    ):
+        raise ValueError(
+            "initial_cell_volume must equal h0_m ** dimensions; "
+            "use the geometry-derived reference volume"
+        )
+
+    return geometric_v0
 
 
 def _checked_cell_ratio_power(
@@ -499,15 +532,9 @@ def _integrate_loss_subinterval(
     if r_end <= r_start:
         return 0.0
 
-    if profile.initial_cell_volume is not None:
-        effective_v0 = profile.initial_cell_volume
-    else:
-        try:
-            effective_v0 = h0_m ** dimensions
-        except OverflowError as exc:
-            raise OverflowError("effective initial cell volume overflowed") from exc
-        if not math.isfinite(effective_v0) or effective_v0 <= 0.0:
-            raise OverflowError("effective initial cell volume must be positive and finite")
+    effective_v0 = _effective_initial_cell_volume(
+        profile, h0_m, dimensions
+    )
 
     break_points = [r_start]
     for seg_start, _ in granularity.segments:
@@ -558,7 +585,12 @@ def compute_energy_profile(
     dimensions: int = 3,
     exact_analytical: bool = True,
 ) -> Tuple[Tuple[float, float, float], ...]:
-    """Compute (distance, cell_volume, available_energy) sequence."""
+    """Compute sampled (distance, cell_volume, non-negative energy) rows.
+
+    Energy is clamped only in the returned samples. For a grid-invariant
+    continuous threshold crossing, use ``find_energy_limit_exact`` with the
+    same model parameters.
+    """
     if not isinstance(profile, EnergyProfile):
         raise TypeError("profile must be an instance of EnergyProfile")
     if not isinstance(granularity, PiecewiseLogGradient):
@@ -581,15 +613,7 @@ def compute_energy_profile(
     first_cell = telemetry_cell_volume(distances[0], h0, granularity, dims)
     rows: List[Tuple[float, float, float]] = [(distances[0], first_cell, energy)]
 
-    if profile.initial_cell_volume is not None:
-        effective_v0 = profile.initial_cell_volume
-    else:
-        try:
-            effective_v0 = h0 ** dims
-        except OverflowError as exc:
-            raise OverflowError("effective initial cell volume overflowed") from exc
-        if not math.isfinite(effective_v0) or effective_v0 <= 0.0:
-            raise OverflowError("effective initial cell volume must be positive and finite")
+    effective_v0 = _effective_initial_cell_volume(profile, h0, dims)
 
     prev_dist = distances[0]
     prev_rate: Optional[float] = None
@@ -621,6 +645,86 @@ def compute_energy_profile(
         prev_dist = dist
 
     return tuple(rows)
+
+
+def find_energy_limit_exact(
+    distances_m: Sequence[float],
+    profile: EnergyProfile,
+    h0_m: float,
+    granularity: PiecewiseLogGradient,
+    dimensions: int = 3,
+    minimum_energy: float = 0.0,
+) -> Optional[float]:
+    """Find the continuous energy threshold crossing within sampled intervals.
+
+    Loss is integrated analytically over each interval. Once an interval
+    contains the crossing, bisection locates the unique root before the energy
+    is clamped for display. The result is therefore independent of the output
+    sampling grid, up to floating-point tolerance.
+    """
+    if not isinstance(profile, EnergyProfile):
+        raise TypeError("profile must be an instance of EnergyProfile")
+    if not isinstance(granularity, PiecewiseLogGradient):
+        raise TypeError("granularity must be an instance of PiecewiseLogGradient")
+    require_sequence_not_bytes(distances_m, "distances_m")
+
+    dims = require_int_positive(dimensions, "dimensions")
+    min_e = require_nonnegative(minimum_energy, "minimum_energy")
+    if not distances_m:
+        raise ValueError("distances_m must not be empty")
+    distances = [require_nonnegative(d, "distance") for d in distances_m]
+    if any(b <= a for a, b in zip(distances, distances[1:])):
+        raise ValueError("distances_m must be strictly increasing")
+    if abs(distances[0]) > _EPS:
+        raise ValueError("distances_m must start at 0.0")
+
+    h0 = require_positive(h0_m, "h0_m")
+    _effective_initial_cell_volume(profile, h0, dims)
+
+    energy = profile.initial_energy
+    previous_distance = distances[0]
+    if energy <= min_e:
+        return previous_distance
+
+    for distance in distances[1:]:
+        interval_loss = _integrate_loss_subinterval(
+            previous_distance,
+            distance,
+            profile,
+            h0,
+            granularity,
+            dims,
+        )
+        end_energy = energy - interval_loss
+
+        if end_energy <= min_e:
+            required_loss = energy - min_e
+            if required_loss <= _EPS:
+                return previous_distance
+
+            lower = previous_distance
+            upper = distance
+            for _ in range(80):
+                midpoint = 0.5 * (lower + upper)
+                partial_loss = _integrate_loss_subinterval(
+                    previous_distance,
+                    midpoint,
+                    profile,
+                    h0,
+                    granularity,
+                    dims,
+                )
+                if partial_loss >= required_loss:
+                    upper = midpoint
+                else:
+                    lower = midpoint
+
+            return 0.5 * (lower + upper)
+
+        energy = end_energy
+        previous_distance = distance
+
+    return None
 
 
 def _validate_profile_row(row: object) -> Tuple[float, float, float]:
@@ -1121,7 +1225,15 @@ def execute_full_biofield_audit() -> Dict[str, object]:
     energy_rows = compute_energy_profile(
         distances, energy_cfg, h0_m=1.0, granularity=granularity, dimensions=3, exact_analytical=True
     )
-    energy_limit = find_energy_limit(energy_rows, minimum_energy=0.0)
+    energy_limit = find_energy_limit_exact(
+        distances,
+        energy_cfg,
+        h0_m=1.0,
+        granularity=granularity,
+        dimensions=3,
+        minimum_energy=0.0,
+    )
+    energy_limit_sampled = find_energy_limit(energy_rows, minimum_energy=0.0)
     energy_limit_interp = find_energy_limit_interpolated(energy_rows, minimum_energy=0.0)
 
     inner = RadialDomain(0.0, 0.8)
@@ -1148,6 +1260,7 @@ def execute_full_biofield_audit() -> Dict[str, object]:
         "final_telemetry_resolution": telemetry_resolution(1.0, 1.0, granularity),
         "final_available_energy": energy_rows[-1][2],
         "energy_limit_m": energy_limit,
+        "energy_limit_sampled_m": energy_limit_sampled,
         "energy_limit_interpolated_m": energy_limit_interp,
         "radial_overlap_length_m": radial_overlap_length(inner, outer),
         "radial_overlap_fraction": radial_overlap_fraction(inner, outer),
@@ -1161,11 +1274,11 @@ def execute_full_biofield_audit() -> Dict[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# Verification Suite: HCT-01 to HCT-18 & HAR-01 to HAR-10
+# Verification Suite: HCT-01 to HCT-20 & HAR-01 to HAR-10
 # ---------------------------------------------------------------------------
 
 class TestHolonymicContractionAudit(unittest.TestCase):
-    """Regression suite preserving exact Unified Engine v2.0/v2.1 invariants."""
+    """Regression suite preserving the Unified Engine v2.2 invariants."""
 
     def setUp(self) -> None:
         self.graph = synthetic_holonymic_graph()
@@ -1294,7 +1407,19 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         assert interpolated is not None
         self.assertAlmostEqual(interpolated, 1.0, places=11)
 
-        # Clamped segment: E(0)=1.0, E(0.7)=0.3, E(1.4)=0.0 (clamped) -> hits 0.0 at sample 1.4
+        exact_unclamped = find_energy_limit_exact(
+            (0.0, 0.7, 1.4),
+            unclamped_profile,
+            h0_m=1.0,
+            granularity=zero_grad,
+            minimum_energy=0.5,
+        )
+        self.assertIsNotNone(exact_unclamped)
+        assert exact_unclamped is not None
+        self.assertAlmostEqual(exact_unclamped, 1.0, places=11)
+
+        # Sampled rows are clamped, so their discrete and linearly interpolated
+        # limits are 1.4. The exact continuous limit remains r=1.0.
         clamped_profile = EnergyProfile(initial_energy=1.0, baseline_loss_per_m=1.0, kappa0=0.0, beta=1.0)
         clamped_rows = compute_energy_profile(
             distances_m=(0.0, 0.7, 1.4),
@@ -1308,6 +1433,25 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         assert clamped_limit is not None
         self.assertAlmostEqual(clamped_limit, 1.4, places=11)
 
+        exact_clamped = find_energy_limit_exact(
+            (0.0, 0.7, 1.4),
+            clamped_profile,
+            h0_m=1.0,
+            granularity=zero_grad,
+        )
+        self.assertIsNotNone(exact_clamped)
+        assert exact_clamped is not None
+        self.assertAlmostEqual(exact_clamped, 1.0, places=11)
+
+        # Changing the output grid must not alter the continuous crossing.
+        coarse_exact = find_energy_limit_exact(
+            (0.0, 2.0),
+            clamped_profile,
+            h0_m=1.0,
+            granularity=zero_grad,
+        )
+        self.assertAlmostEqual(coarse_exact, 1.0, places=11)
+
     def test_hct_17_multigraph_edge_preservation(self) -> None:
         g = HolonymicGraph(nodes=("A", "B"), edges=(("A", "B"), ("A", "B")))
         code = encode_holonymic_code(g)
@@ -1320,6 +1464,26 @@ class TestHolonymicContractionAudit(unittest.TestCase):
         g, f = contracted
         self.assertIsInstance(g, HolonymicGraph)
         self.assertIsInstance(f, float)
+
+    def test_hct_19_gradient_changes_only_at_segment_boundary(self) -> None:
+        profile = PiecewiseLogGradient(((0.0, 1.0), (1.0, 9.0)))
+        self.assertEqual(profile.gradient_at(1.0 - 5e-15), 1.0)
+        self.assertEqual(profile.gradient_at(1.0), 9.0)
+
+    def test_hct_20_initial_volume_must_match_geometry(self) -> None:
+        inconsistent_profile = EnergyProfile(
+            initial_energy=1.0,
+            baseline_loss_per_m=0.1,
+            kappa0=0.1,
+            initial_cell_volume=2.0,
+        )
+        with self.assertRaises(ValueError):
+            compute_energy_profile(
+                (0.0, 1.0),
+                inconsistent_profile,
+                h0_m=1.0,
+                granularity=PiecewiseLogGradient(((0.0, 0.0),)),
+            )
 
 
 class TestHolonymicAssociativeReactivation(unittest.TestCase):
@@ -1432,7 +1596,7 @@ def main() -> None:
     for key, value in results.items():
         print(f"{key}: {value}")
 
-    print("\nRunning Verification Suite (HCT-01..18 + HAR-01..10)...")
+    print("\nRunning Verification Suite (HCT-01..20 + HAR-01..10)...")
     suite = unittest.TestSuite()
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(TestHolonymicContractionAudit))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(TestHolonymicAssociativeReactivation))
