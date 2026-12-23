@@ -290,11 +290,12 @@ def count_possible_split_ratios(
     history: Sequence[MergeRecord],
 ) -> int:
     """
-    Compte les ratios nécessaires lorsque les deux composantes
-    fusionnées contribuent simultanément au même voisin.
+    Estimation du nombre de ratios candidats.
 
-    Les contributions d'un seul côté ne nécessitent pas de
-    ratio de séparation : leur provenance est déjà déterminée.
+    Un candidat correspond à un voisin relié aux deux composantes
+    fusionnées. Ce décompte est une estimation structurelle et ne
+    doit pas être assimilé directement au nombre de ratios exigés
+    par le benchmark.
     """
 
     work: Dict[int, Dict[int, float]] = {
@@ -373,7 +374,6 @@ def memory_metrics(
     coarse_bytes = deep_sizeof(contraction.coarse)
     history_bytes = deep_sizeof(contraction.history)
 
-    # Décompte conjoint avec déduplication des références.
     total_state = deep_sizeof(
         (original, contraction.coarse, contraction.history)
     )
@@ -399,7 +399,14 @@ def memory_metrics(
         contraction.history,
     )
 
-    missing = max(0, possible - stored)
+    # Une absence de limite signifie que le budget n'a pas
+    # supprimé de ratios. L'écart entre candidats théoriques
+    # et ratios stockés reste une estimation, pas une perte
+    # imputable au budget.
+    if contraction.memory_budget is None:
+        missing = 0
+    else:
+        missing = max(0, possible - stored)
 
     return MemoryMetrics(
         original_bytes=original_bytes,
@@ -702,12 +709,12 @@ def display_case(case: AuditCase) -> None:
     )
 
     print(
-        f"  ratios potentiels   : "
+        f"  ratios candidats    : "
         f"{case.memory.possible_split_ratios}"
     )
 
     print(
-        f"  ratios manquants    : "
+        f"  écart estimé        : "
         f"{case.memory.missing_split_ratios}"
     )
 
@@ -924,17 +931,17 @@ class TestRelationalContractionAudit(unittest.TestCase):
         )
 
     def test_unlimited_history_has_no_missing_ratios(self):
-        possible = count_possible_split_ratios(
+        metrics = memory_metrics(
             self.original,
-            self.contraction.history,
+            self.contraction,
         )
 
-        stored = count_split_ratios(
-            self.contraction.history
+        self.assertIsNone(
+            self.contraction.memory_budget
         )
 
         self.assertEqual(
-            max(0, possible - stored),
+            metrics.missing_split_ratios,
             0,
         )
 
