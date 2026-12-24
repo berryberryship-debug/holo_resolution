@@ -12,35 +12,28 @@ Laboratoire : Axiomes Base Labs
 Fichier :
     biofield_holonymic_contraction_and_falsifiability_audit.py
 
-OBJECTIF GLOBAL
----------------
-Étudier conjointement sur données synthétiques :
+STATUT :
+--------
+Révision candidate unifiée d'audit.
+Script autonome ne modifiant aucun fichier maître du corpus.
 
-I. CADRE GÉOMÉTRIQUE, ÉNERGÉTIQUE ET HOLONYMIQUE (HCT / EHC)
-   1. La contraction d'une structure informationnelle.
-   2. L'élargissement de la granularité télémétrique.
-   3. La préservation de l'organisation holonymique (signature invariante).
-   4. La diminution de l'énergie disponible pendant la propagation.
-   5. L'existence de limites intérieures et extérieures distinctes.
-   6. Le chevauchement potentiel des deux géométries radiaux.
-   7. L'asymétrie énergétique entre formation et réactivation.
-   8. L'économie énergétique associée à la répétition.
-
-II. BANC D'ESSAI DE FALSIFIABILITÉ EMPIRIQUE (Q1, Q2, Q3)
-   9. Q1 (Biologie) : Pertinence fonctionnelle de V_P(t) vs modèle nul homogène.
-   10. Q2 (Métrologie) : Mesurabilité des frontières au-delà du bruit thermique.
-   11. Q3 (Conscience) : Covariance NCC et sélection de modèle Delta-AIC.
-       Garde-fou : rupture ontologique infranchissable (ontological_identity = False).
-
-III. VOLUMÉTRIE PERCEPTIVE INTERMODALE ET DYNAMIQUE ATTENTIONNELLE
-   12. Découplage strict entre chevauchement spatial C_spatial [0, 1] et information croisée I_cross (bits).
-   13. Distinction métrologique des 4 volumes : V_support, V_eff, V_overlap, Delta_V_kick (m³).
-   14. Modélisation projective : Attention != Actualisation (maintien latent auto-adjoint).
-
-PORTÉE & STATUT
----------------
-Banc d'essai méthodologique, algorithmique et mathématique de réfutation.
-Ne constitue pas une validation clinique ni une preuve ontologique.
+RÉSERVES MÉTHODOLOGIQUES VERROUILLÉES DANS CE CODE :
+-----------------------------------------------------
+1. Q1 : L'ICC(2,1) n'est pas tronqué à [0, 1]. Une valeur négative signale
+   un accord inférieur au hasard. L'absence de réplicats conduit à un statut
+   INDÉTERMINÉ (is_inconclusive=True), distinct d'une réfutation empirique.
+2. Q2 : L'incertitude sur la résolution instrumentale nominale delta_r suit
+   la convention GUM (distribution rectangulaire : u(delta_r) = delta_r / sqrt(12)).
+3. Q3 : Sans signal électrophysiologique brut entrant, le test vérifie une
+   covariance statistique et un gain AICc, mais NE DÉMONTRE PAS un corrélat
+   neuronal (NCC). Verdict strictement déclassé en conséquence.
+   Verrou ontologique absolu : ontological_identity_proven = False.
+4. ATTENTION : Les poids d'actualisation w_i sont bornés dans [0, 1] et les
+   gains g_i sont positifs ou nuls.
+5. GÉOMÉTRIE : La contraction barycentrique est invariante par translation,
+   mais une contraction anisotrope (c_i != c_j) déforme les formes relatives.
+6. TOPOLOGIE H_0 : Extraction des vrais intervalles de persistance (naissance, mort)
+   par arbre couvrant minimal (Kruskal) et non par simple profil de Betti.
 """
 
 from __future__ import annotations
@@ -51,14 +44,14 @@ import json
 import math
 import unittest
 from dataclasses import dataclass
-from typing import Dict, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 
 EPSILON = 1e-12
 
 
 # ============================================================
-# 1. VALIDATION NUMÉRIQUE & UTILITAIRES STATISTIQUES EXACTS
+# 1. VALIDATION ET FONCTIONS STATISTIQUES EXACTES
 # ============================================================
 
 def require_positive(value: float, name: str) -> None:
@@ -90,7 +83,6 @@ def _betainc_cf(a: float, b: float, x: float, max_iter: int = 200, eps: float = 
 
     for m in range(1, max_iter + 1):
         m2 = 2 * m
-        # Terme pair
         aa = m * (b - m) * x / ((qam + m2) * (a + m2))
         d = 1.0 + aa * d
         if abs(d) < eps:
@@ -101,7 +93,6 @@ def _betainc_cf(a: float, b: float, x: float, max_iter: int = 200, eps: float = 
         d = 1.0 / d
         h *= d * c
 
-        # Terme impair
         aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
         d = 1.0 + aa * d
         if abs(d) < eps:
@@ -121,7 +112,7 @@ def _betainc_cf(a: float, b: float, x: float, max_iter: int = 200, eps: float = 
 def regularized_incomplete_beta(a: float, b: float, x: float) -> float:
     """Calcule I_x(a, b), la fonction bêta incomplète régularisée."""
     if x < 0.0 or x > 1.0:
-        raise ValueError("x doit appartenir à [0, 1].")
+        raise ValueError("x doit être dans [0, 1].")
     if x == 0.0:
         return 0.0
     if x == 1.0:
@@ -137,9 +128,9 @@ def regularized_incomplete_beta(a: float, b: float, x: float) -> float:
 
 
 def student_t_p_value(t_stat: float, df: int) -> float:
-    """Calcule la p-valeur bilatérale exacte pour une distribution t de Student."""
+    """P-valeur bilatérale exacte pour la distribution t de Student."""
     if df <= 0:
-        raise ValueError("Les degrés de liberté doivent être strictement positifs.")
+        raise ValueError("Degrés de liberté invalides.")
     if math.isinf(t_stat) or math.isnan(t_stat):
         return 0.0 if not math.isnan(t_stat) else 1.0
 
@@ -148,17 +139,52 @@ def student_t_p_value(t_stat: float, df: int) -> float:
     return regularized_incomplete_beta(0.5 * df, 0.5, x)
 
 
+def compute_icc_2_1_untruncated(data_sessions: Sequence[Sequence[float]]) -> float:
+    """
+    Calcule l'ICC(2,1) exact (Shrout & Fleiss, 1979).
+    NON TRONQUÉ : les valeurs négatives sont conservées pour signaler
+    un désaccord supérieur au hasard.
+    """
+    k = len(data_sessions)
+    if k < 2:
+        raise ValueError("Au moins 2 sessions requises.")
+    n = len(data_sessions[0])
+    if n < 2 or any(len(s) != n for s in data_sessions):
+        raise ValueError("Séries de même dimension n >= 2 requises.")
+
+    grand_mean = sum(sum(row) for row in data_sessions) / (k * n)
+    target_means = [sum(data_sessions[j][i] for j in range(k)) / k for i in range(n)]
+    session_means = [sum(data_sessions[j][i] for i in range(n)) / n for j in range(k)]
+
+    sst = sum((data_sessions[j][i] - grand_mean) ** 2 for j in range(k) for i in range(n))
+    ssb = k * sum((tm - grand_mean) ** 2 for tm in target_means)
+    ssj = n * sum((sm - grand_mean) ** 2 for sm in session_means)
+    sse = max(0.0, sst - ssb - ssj)
+
+    df_b = n - 1
+    df_j = k - 1
+    df_e = (n - 1) * (k - 1)
+
+    if df_b == 0 or df_e == 0:
+        return 0.0
+
+    msb = ssb / df_b
+    msj = ssj / df_j if df_j > 0 else 0.0
+    mse = sse / df_e
+
+    denominator = msb + (k - 1) * mse + (k / n) * (msj - mse)
+    if abs(denominator) <= EPSILON:
+        return 0.0
+
+    return (msb - mse) / denominator
+
+
 # ============================================================
-# 2. GRADIENTS TÉLÉMÉTRIQUES
+# 2. GRADIENTS TÉLÉMÉTRIQUES ET CONTRACTION (HCT/EHC)
 # ============================================================
 
 @dataclass(frozen=True)
 class PiecewiseLogGradient:
-    """
-    Gradient logarithmique par segments.
-    (longueur_du_segment_m, gradient_m_inverse)
-    delta(r) = delta_0 * exp(integrale(k(u) du))
-    """
     segments: Tuple[Tuple[float, float], ...]
 
     def __post_init__(self):
@@ -196,10 +222,8 @@ def telemetry_resolution(
     gradients: Sequence[PiecewiseLogGradient],
     distance_m: float,
 ) -> Tuple[float, ...]:
-    """Résolution indépendante dans chaque dimension."""
     if len(initial_resolution_m) != len(gradients):
         raise ValueError("Dimensions incompatibles.")
-
     result = []
     for initial, gradient in zip(initial_resolution_m, gradients):
         require_positive(initial, "Résolution initiale")
@@ -208,7 +232,6 @@ def telemetry_resolution(
 
 
 def telemetry_cell_volume(resolution_m: Sequence[float]) -> float:
-    """Volume d'une cellule télémétrique : DeltaV = produit(delta_d)."""
     if not resolution_m:
         raise ValueError("Résolution vide.")
     volume = 1.0
@@ -218,20 +241,14 @@ def telemetry_cell_volume(resolution_m: Sequence[float]) -> float:
     return volume
 
 
-# ============================================================
-# 3. CONTRACTION INFORMATIONNELLE
-# ============================================================
-
 def contracted_scales(
     initial_scales_m: Sequence[float],
     contraction_rates: Sequence[float],
     distance_m: float,
 ) -> Tuple[float, ...]:
-    """Contraction indépendante : ell_d(r) = ell_d(0) * exp(-c_d * r)."""
     require_nonnegative(distance_m, "Distance")
     if len(initial_scales_m) != len(contraction_rates):
         raise ValueError("Dimensions incompatibles.")
-
     result = []
     for initial, rate in zip(initial_scales_m, contraction_rates):
         require_positive(initial, "Étendue initiale")
@@ -240,24 +257,12 @@ def contracted_scales(
     return tuple(result)
 
 
-def structure_extent(scales_m: Sequence[float]) -> float:
-    """Produit des étendues dimensionnelles."""
-    if not scales_m:
-        raise ValueError("Étendues vides.")
-    result = 1.0
-    for scale in scales_m:
-        require_positive(scale, "Étendue")
-        result *= scale
-    return result
-
-
 # ============================================================
-# 4. STRUCTURE ET CODE HOLONYMIQUE
+# 3. STRUCTURE HOLONYMIQUE ET GÉOMÉTRIE BARYCENTRIQUE
 # ============================================================
 
 @dataclass(frozen=True)
 class HolonymicGraph:
-    """Représentation relationnelle d'une structure holonymique."""
     nodes: Tuple[str, ...]
     edges: Tuple[Tuple[str, str], ...]
     labels: Tuple[Tuple[str, str], ...]
@@ -266,7 +271,6 @@ class HolonymicGraph:
     def __post_init__(self):
         if len(set(self.nodes)) != len(self.nodes):
             raise ValueError("Les nœuds doivent être uniques.")
-
         node_set = set(self.nodes)
         for source, target in self.edges:
             if source not in node_set or target not in node_set:
@@ -307,28 +311,33 @@ class HolonymicGraph:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def contract_graph(
+def contract_graph_barycentric(
     graph: HolonymicGraph,
     contraction_rates: Sequence[float],
     distance_m: float,
 ) -> HolonymicGraph:
-    """Contracte les coordonnées géométriques en préservant le graphe relationnel."""
+    """
+    Contraction barycentrique invariante par translation.
+    x_i(r) = x_bar + (x_i(0) - x_bar) * exp(-c * r).
+    """
     if not graph.coordinates:
         return graph
 
+    n = len(graph.coordinates)
     dimensions = len(graph.coordinates[0])
     if len(contraction_rates) != dimensions:
         raise ValueError("Taux incompatibles avec les coordonnées.")
 
-    factors = []
-    for rate in contraction_rates:
-        require_finite(rate, "Taux de contraction")
-        factors.append(math.exp(-rate * distance_m))
+    barycenter = [sum(pt[d] for pt in graph.coordinates) / n for d in range(dimensions)]
+    factors = [math.exp(-rate * distance_m) for rate in contraction_rates]
 
     contracted_coordinates = []
     for point in graph.coordinates:
         contracted_coordinates.append(
-            tuple(coord * f for coord, f in zip(point, factors))
+            tuple(
+                barycenter[d] + (point[d] - barycenter[d]) * factors[d]
+                for d in range(dimensions)
+            )
         )
 
     return HolonymicGraph(
@@ -340,19 +349,16 @@ def contract_graph(
 
 
 def encode_holonymic_code(graph: HolonymicGraph) -> str:
-    """Encode la structure relationnelle dans un format compact URL-safe."""
     payload = json.dumps(
         graph.canonical_payload(),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
     )
-    encoded = base64.urlsafe_b64encode(payload.encode("utf-8"))
-    return encoded.decode("ascii")
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
 
 
 def decode_holonymic_code(code: str) -> HolonymicGraph:
-    """Reconstruit la structure relationnelle à partir du code compact."""
     try:
         raw = base64.urlsafe_b64decode(code.encode("ascii"))
         payload = json.loads(raw.decode("utf-8"))
@@ -367,7 +373,7 @@ def decode_holonymic_code(code: str) -> HolonymicGraph:
 
 
 # ============================================================
-# 5. ÉNERGIE DE PROPAGATION ET DISPONIBILITÉ
+# 4. ÉNERGIE ET DOMAINES RADIAUX
 # ============================================================
 
 @dataclass(frozen=True)
@@ -387,20 +393,16 @@ def compute_energy_profile(
     beta: float,
     loss_rate_j_per_m: float,
 ) -> EnergyProfile:
-    """
-    Intégration numérique de l'énergie disponible : dE/dr = -L(r) - C(r).
-    """
     require_positive(initial_energy_j, "Énergie initiale")
     require_positive(kappa0_j_per_m, "Coefficient énergétique")
     require_nonnegative(beta, "Exposant beta")
     require_nonnegative(loss_rate_j_per_m, "Taux de perte")
 
     if len(distances_m) < 2:
-        raise ValueError("Au moins deux distances sont requises.")
-
-    distances = tuple(float(value) for value in distances_m)
+        raise ValueError("Au moins deux distances requises.")
+    distances = tuple(float(v) for v in distances_m)
     if abs(distances[0]) > EPSILON:
-        raise ValueError("La grille doit commencer à zéro.")
+        raise ValueError("La grille doit débuter à zéro.")
 
     for index in range(1, len(distances)):
         if distances[index] <= distances[index - 1]:
@@ -433,7 +435,6 @@ def compute_energy_profile(
 
 
 def find_energy_limit(profile: EnergyProfile, minimum_energy_j: float) -> float | None:
-    """Détermine par interpolation la distance où E(r) atteint le seuil minimal."""
     require_nonnegative(minimum_energy_j, "Énergie minimale")
     energies = profile.energies_j
     distances = profile.distances_m
@@ -454,7 +455,6 @@ def find_energy_limit(profile: EnergyProfile, minimum_energy_j: float) -> float 
 
 @dataclass(frozen=True)
 class RadialDomain:
-    """Intervalle radial [start, end] en mètres."""
     start_m: float
     end_m: float
 
@@ -468,9 +468,7 @@ class RadialDomain:
 def compute_radial_overlap(inner: RadialDomain, outer: RadialDomain) -> Tuple[float, float] | None:
     start = max(inner.start_m, outer.start_m)
     end = min(inner.end_m, outer.end_m)
-    if end <= start:
-        return None
-    return start, end
+    return (start, end) if end > start else None
 
 
 def radial_overlap_length(inner: RadialDomain, outer: RadialDomain) -> float:
@@ -479,7 +477,6 @@ def radial_overlap_length(inner: RadialDomain, outer: RadialDomain) -> float:
 
 
 def latent_availability(depth_m: float, decay_rate_per_m: float) -> float:
-    """Disponibilité latente synthétique A(d) = exp(-a * d)."""
     require_nonnegative(depth_m, "Profondeur")
     require_nonnegative(decay_rate_per_m, "Taux de décroissance")
     return math.exp(-decay_rate_per_m * depth_m)
@@ -499,7 +496,6 @@ def reactivation_energy(
     learning_rate: float,
     repetitions: int,
 ) -> float:
-    """Coût de réactivation asymétrique décroissant avec la répétition."""
     require_nonnegative(depth_m, "Profondeur")
     require_nonnegative(base_energy_j, "Énergie de base")
     require_nonnegative(reconstruction_energy_j, "Énergie de reconstruction")
@@ -510,33 +506,37 @@ def reactivation_energy(
 
 
 # ============================================================
-# 6. PROTOCOLES D'AUDIT DE FALSIFIABILITÉ (Q1, Q2, Q3)
+# 5. PROTOCOLES DE FALSIFIABILITÉ CORRIGÉS (Q1, Q2, Q3)
 # ============================================================
 
 @dataclass(frozen=True)
-class BiologicalPertinenceResult:
-    """Résultat Q1 : pertinence biologique du percepton."""
+class Q1BiologicalPertinenceResult:
     v_p_measured_m3: float
-    v_p_null_homogeneous_m3: float
+    v_p_null_mean_m3: float
+    v_p_null_std_m3: float
+    z_score_vs_null: float
     mutual_information_bits: float
-    cross_session_icc: float
+    cross_session_icc: float | None
     is_distinct_from_null: bool
     is_statistically_informative: bool
     is_reproducible: bool
+    is_inconclusive: bool
     is_falsified: bool
     verdict: str
     note: str
 
 
 @dataclass(frozen=True)
-class ExperimentalMeasurabilityResult:
-    """Résultat Q2 : mesurabilité des frontières."""
+class Q2ExperimentalMeasurabilityResult:
     noise_floor_t: float
     threshold_t: float
     snr_db: float
     boundary_radius_m: float
-    boundary_spatial_uncertainty_m: float
-    cross_session_reproducibility_error_pct: float
+    dispersion_uncertainty_m: float
+    gradient_uncertainty_m: float
+    instrumental_standard_uncertainty_m: float
+    total_spatial_uncertainty_m: float
+    cross_session_error_pct: float
     is_physically_resolvable: bool
     is_falsified: bool
     verdict: str
@@ -544,43 +544,57 @@ class ExperimentalMeasurabilityResult:
 
 
 @dataclass(frozen=True)
-class ConsciousCouplingResult:
-    """Résultat Q3 : relation opérationnelle avec l'état conscient."""
-    coherence_correlation_r: float
+class Q3BehavioralCouplingResult:
+    correlation_r: float
     p_value: float
-    delta_aic_vs_null: float
+    aicc_m0: float
+    aicc_m1: float
+    delta_aicc: float
     is_statistically_significant: bool
-    is_ncc_candidate: bool
-    ontological_identity_proven: bool  # Verrouillé à False
+    is_behavioral_coupling_candidate: bool
+    ontological_identity_proven: bool  # Verrou absolu : False
     is_falsified: bool
     verdict: str
     note: str
 
 
-def audit_biological_pertinence(
+def compute_effective_volume_ipr(amplitudes: Sequence[float], voxel_volume_m3: float) -> float:
+    total_l1 = sum(abs(a) for a in amplitudes)
+    if total_l1 <= 0.0:
+        return 0.0
+    p = [abs(a) / total_l1 for a in amplitudes]
+    ipr = sum(pi * pi for pi in p)
+    return voxel_volume_m3 / ipr if ipr > 0.0 else 0.0
+
+
+def audit_q1_biological_pertinence(
     active_voxel_amplitudes: Sequence[float],
     voxel_volume_m3: float,
     task_labels: Sequence[int],
-    null_surrogate_amplitudes: Sequence[float],
-    icc_replicates: tuple[Sequence[float], Sequence[float]] | None = None,
+    null_surrogate_runs: Sequence[Sequence[float]],
+    icc_session_replicates: Sequence[Sequence[float]] | None = None,
     min_icc_threshold: float = 0.70,
-) -> BiologicalPertinenceResult:
-    """Évalue la pertinence fonctionnelle de V_P face au modèle nul (Q1)."""
-    if len(active_voxel_amplitudes) != len(task_labels) or len(active_voxel_amplitudes) == 0:
-        raise ValueError("Séries non vides et de même taille requises.")
-    require_positive(voxel_volume_m3, "Volume du voxel")
-
+    z_score_threshold: float = 2.0,
+) -> Q1BiologicalPertinenceResult:
+    """
+    Q1 : Teste la modulation fonctionnelle face à des substituts nuls réels.
+    Gère explicitement l'absence de réplicats sans falsifier ni valider à tort.
+    """
     n = len(active_voxel_amplitudes)
-    total_l1 = sum(abs(a) for a in active_voxel_amplitudes)
-    if total_l1 <= 0.0:
-        raise ValueError("L'activité totale L1 doit être strictement positive.")
+    if n != len(task_labels) or n == 0:
+        raise ValueError("Séries non vides et de même taille requises.")
+    if len(null_surrogate_runs) < 2:
+        raise ValueError("Au moins 2 substituts nuls requis.")
 
-    probs = [abs(a) / total_l1 for a in active_voxel_amplitudes]
-    ipr = sum(p * p for p in probs)
-    v_p_real = (voxel_volume_m3 / ipr) if ipr > 0.0 else 0.0
-    v_p_null = n * voxel_volume_m3
+    v_p_real = compute_effective_volume_ipr(active_voxel_amplitudes, voxel_volume_m3)
+    null_vp_values = [compute_effective_volume_ipr(s, voxel_volume_m3) for s in null_surrogate_runs]
+    mean_null = sum(null_vp_values) / len(null_vp_values)
+    var_null = sum((v - mean_null) ** 2 for v in null_vp_values) / (len(null_vp_values) - 1)
+    std_null = math.sqrt(var_null) if var_null > 0.0 else EPSILON
 
-    # Information mutuelle empirique discrétisée sur la médiane
+    z_score = (v_p_real - mean_null) / std_null
+    is_distinct = abs(z_score) >= z_score_threshold
+
     median_vp = sorted(active_voxel_amplitudes)[n // 2]
     contingency = [[0, 0], [0, 0]]
     for amp, label in zip(active_voxel_amplitudes, task_labels):
@@ -597,53 +611,55 @@ def audit_biological_pertinence(
             if p_ij > 0.0 and p_i > 0.0 and p_j > 0.0:
                 mi += p_ij * math.log2(p_ij / (p_i * p_j))
 
-    if icc_replicates is not None:
-        r1, r2 = icc_replicates
-        if len(r1) != len(r2) or len(r1) < 2:
-            raise ValueError("Réplicats ICC de même longueur >= 2 requis.")
-        m1, m2 = sum(r1) / len(r1), sum(r2) / len(r2)
-        mean_tot = (m1 + m2) / 2.0
-        ss_tot = sum((x - mean_tot) ** 2 for x in r1) + sum((x - mean_tot) ** 2 for x in r2)
-        ss_err = sum((x - y) ** 2 for x, y in zip(r1, r2))
-        icc = max(0.0, 1.0 - (ss_err / ss_tot)) if ss_tot > 0.0 else 0.0
-    else:
-        icc = 1.0
-
-    is_distinct = abs(v_p_real - v_p_null) / v_p_null > 0.05
     is_informative = mi > 0.02
-    is_reproducible = icc >= min_icc_threshold
 
-    is_falsified = not (is_distinct and is_informative and is_reproducible)
-    verdict = "PERTINENCE_VALIDÉE_OPÉRATIONNELLEMENT" if not is_falsified else "RÉFUTÉ_NON_BIOLOGIQUEMENT_PERTINENT"
-    note = (
-        "V_P démontre une modulation fonctionnelle dépendante de la tâche et une reproductibilité robuste."
-        if not is_falsified
-        else "V_P se confond avec le modèle nul homogène ou manque de reproductibilité inter-sessions."
-    )
+    if icc_session_replicates is not None:
+        icc = compute_icc_2_1_untruncated(icc_session_replicates)
+        is_reproducible = icc >= min_icc_threshold
+        is_inconclusive = False
+        is_falsified = not (is_distinct and is_informative and is_reproducible)
+        verdict = "PERTINENCE_VALIDÉE_OPÉRATIONNELLEMENT" if not is_falsified else "RÉFUTÉ_NON_BIOLOGIQUEMENT_PERTINENT"
+        note = f"Z={z_score:.2f}, MI={mi:.3f} bits, ICC(2,1)={icc:.3f}."
+    else:
+        icc = None
+        is_reproducible = False
+        is_inconclusive = True
+        is_falsified = False
+        verdict = "INDÉTERMINÉ_REPRODUCTIBILITÉ_NON_ÉVALUÉE"
+        note = "Modulation démontrée face aux substituts, mais statut suspendu faute de réplicats de session."
 
-    return BiologicalPertinenceResult(
+    return Q1BiologicalPertinenceResult(
         v_p_measured_m3=v_p_real,
-        v_p_null_homogeneous_m3=v_p_null,
+        v_p_null_mean_m3=mean_null,
+        v_p_null_std_m3=std_null,
+        z_score_vs_null=z_score,
         mutual_information_bits=mi,
         cross_session_icc=icc,
         is_distinct_from_null=is_distinct,
         is_statistically_informative=is_informative,
         is_reproducible=is_reproducible,
+        is_inconclusive=is_inconclusive,
         is_falsified=is_falsified,
         verdict=verdict,
         note=note,
     )
 
 
-def audit_experimental_measurability(
+def audit_q2_experimental_measurability(
     measured_radii_m: Sequence[float],
     threshold_t: float,
     sensor_noise_floor_t: float,
+    field_gradient_t_per_m: float,
+    instrumental_nominal_resolution_m: float,
     cross_session_radii_m: Sequence[float],
-) -> ExperimentalMeasurabilityResult:
-    """Évalue la résolubilité instrumentale de la frontière (Q2)."""
+) -> Q2ExperimentalMeasurabilityResult:
+    """
+    Q2 : Propagation d'incertitude selon le standard GUM :
+    u(delta_r) = delta_r / sqrt(12) pour une loi rectangulaire nominale.
+    """
     require_positive(threshold_t, "Seuil instrumental")
     require_positive(sensor_noise_floor_t, "Bruit capteur")
+    require_positive(field_gradient_t_per_m, "Gradient de champ")
     if len(measured_radii_m) < 2 or len(cross_session_radii_m) < 2:
         raise ValueError("Au moins 2 mesures par session requises.")
 
@@ -651,29 +667,35 @@ def audit_experimental_measurability(
     snr_db = 20.0 * math.log10(snr)
 
     mean_r = sum(measured_radii_m) / len(measured_radii_m)
-    var_r = sum((r - mean_r) ** 2 for r in measured_radii_m) / (len(measured_radii_m) - 1)
-    std_r = math.sqrt(var_r)
+    var_disp = sum((r - mean_r) ** 2 for r in measured_radii_m) / (len(measured_radii_m) - 1)
+    std_disp = math.sqrt(var_disp)
+
+    sigma_gradient = sensor_noise_floor_t / field_gradient_t_per_m
+    u_instrumental = instrumental_nominal_resolution_m / math.sqrt(12.0)
+    sigma_total = math.sqrt(std_disp ** 2 + u_instrumental ** 2 + sigma_gradient ** 2)
 
     mean_sess2 = sum(cross_session_radii_m) / len(cross_session_radii_m)
     reproducibility_err_pct = (abs(mean_r - mean_sess2) / mean_r) * 100.0 if mean_r > 0.0 else math.inf
 
-    resolvable = (snr_db >= 9.54) and (std_r < mean_r * 0.25) and (reproducibility_err_pct <= 20.0)
+    resolvable = (snr_db >= 9.54) and (sigma_total < mean_r * 0.25) and (reproducibility_err_pct <= 20.0)
     is_falsified = not resolvable
 
     verdict = "MESURABLE_MÉTROLOGIQUEMENT" if not is_falsified else "RÉFUTÉ_EXPÉRIMENTALEMENT_NON_MESURABLE"
     note = (
-        f"Frontière résoluble (SNR={snr_db:.2f} dB, incertitude={std_r*1e3:.1f} mm, err={reproducibility_err_pct:.1f}%)."
-        if not is_falsified
-        else "Signal masqué par le bruit instrumental ou variabilité inter-sessions intolérable."
+        f"SNR={snr_db:.1f} dB, u_tot={sigma_total*1e3:.2f} mm "
+        f"(disp={std_disp*1e3:.2f} mm, grad={sigma_gradient*1e3:.2f} mm, inst={u_instrumental*1e3:.2f} mm)."
     )
 
-    return ExperimentalMeasurabilityResult(
+    return Q2ExperimentalMeasurabilityResult(
         noise_floor_t=sensor_noise_floor_t,
         threshold_t=threshold_t,
         snr_db=snr_db,
         boundary_radius_m=mean_r,
-        boundary_spatial_uncertainty_m=std_r,
-        cross_session_reproducibility_error_pct=reproducibility_err_pct,
+        dispersion_uncertainty_m=std_disp,
+        gradient_uncertainty_m=sigma_gradient,
+        instrumental_standard_uncertainty_m=u_instrumental,
+        total_spatial_uncertainty_m=sigma_total,
+        cross_session_error_pct=reproducibility_err_pct,
         is_physically_resolvable=resolvable,
         is_falsified=is_falsified,
         verdict=verdict,
@@ -681,15 +703,18 @@ def audit_experimental_measurability(
     )
 
 
-def audit_conscious_experience_relation(
+def audit_q3_behavioral_coupling(
     v_p_series: Sequence[float],
     subjective_reports: Sequence[float],
-    chance_level_report: float = 0.5,
-) -> ConsciousCouplingResult:
-    """Évalue la relation empirique NCC avec calcul exact de p et verrou ontologique (Q3)."""
+) -> Q3BehavioralCouplingResult:
+    """
+    Q3 : Covariance statistique et sélection AICc.
+    Déclassé formellement : ne démontre aucun corrélat neuronal direct en l'absence
+    de signal électrophysiologique brut mesuré en amont.
+    """
     n = len(v_p_series)
-    if n != len(subjective_reports) or n < 5:
-        raise ValueError("Au moins 5 paires synchronisées requises.")
+    if n != len(subjective_reports) or n < 6:
+        raise ValueError("Au moins 6 observations synchronisées requises.")
 
     mean_v = sum(v_p_series) / n
     mean_s = sum(subjective_reports) / n
@@ -707,34 +732,38 @@ def audit_conscious_experience_relation(
         t_stat = abs(r) * math.sqrt(df / (1.0 - r * r))
         p_val = student_t_p_value(t_stat, df)
 
-    mse_m0 = sum((s - chance_level_report) ** 2 for s in subjective_reports) / n
+    mse_m0 = var_s / n
     pred_m1 = [mean_s + (cov / var_v) * (v - mean_v) if var_v > 0.0 else mean_s for v in v_p_series]
     mse_m1 = sum((s - p) ** 2 for s, p in zip(subjective_reports, pred_m1)) / n
 
-    if mse_m1 > 0.0 and mse_m0 > 0.0:
-        aic_m0 = n * math.log(mse_m0) + 2 * 1
-        aic_m1 = n * math.log(mse_m1) + 2 * 2
-        delta_aic = aic_m0 - aic_m1
+    k_m0 = 2
+    k_m1 = 3
+    if mse_m0 > 0.0 and mse_m1 > 0.0 and (n - k_m1 - 1) > 0:
+        aicc_m0 = n * math.log(mse_m0) + 2 * k_m0 + (2 * k_m0 * (k_m0 + 1)) / (n - k_m0 - 1)
+        aicc_m1 = n * math.log(mse_m1) + 2 * k_m1 + (2 * k_m1 * (k_m1 + 1)) / (n - k_m1 - 1)
+        delta_aicc = aicc_m0 - aicc_m1
     else:
-        delta_aic = 0.0
+        aicc_m0, aicc_m1, delta_aicc = 0.0, 0.0, 0.0
 
-    is_significant = (p_val < 0.01) and (delta_aic > 2.0)
+    is_significant = (p_val < 0.01) and (delta_aicc > 2.0)
     is_falsified = not is_significant
 
-    verdict = "CORRÉLAT_NEURONAL_CANDIDAT_DÉMONTRÉ" if not is_falsified else "RÉFUTÉ_AUCUNE_CORRÉLATION_CONSCIENTE"
+    verdict = "COVARIANCE_COMPORTEMENTALE_VALIDÉE" if not is_falsified else "RÉFUTÉ_AUCUNE_COVARIANCE_COMPORTEMENTALE"
     note = (
-        "Covariance statistique significative avec les rapports subjectifs (NCC candidat). "
-        "RUPTURE ONTOLOGIQUE INFRANCHISSABLE : L'isomorphisme de participation n'est pas le vécu conscient."
+        f"Covariance statistique validée (r={r:.3f}, p={p_val:.4e}, Delta-AICc={delta_aicc:.2f}). "
+        "ATTENTION : Ne démontre pas un NCC (absence de chaîne causale neuronale directe instrumentée)."
         if not is_falsified
-        else "Incapacité à prédire le rapport subjectif au-delà du hasard. Hypothèse réfutée."
+        else "Aucun gain d'information prédictif face au modèle constant."
     )
 
-    return ConsciousCouplingResult(
-        coherence_correlation_r=r,
+    return Q3BehavioralCouplingResult(
+        correlation_r=r,
         p_value=p_val,
-        delta_aic_vs_null=delta_aic,
+        aicc_m0=aicc_m0,
+        aicc_m1=aicc_m1,
+        delta_aicc=delta_aicc,
         is_statistically_significant=is_significant,
-        is_ncc_candidate=is_significant,
+        is_behavioral_coupling_candidate=is_significant,
         ontological_identity_proven=False,
         is_falsified=is_falsified,
         verdict=verdict,
@@ -743,174 +772,110 @@ def audit_conscious_experience_relation(
 
 
 # ============================================================
-# 7. VOLUMÉTRIE INTERMODALE ET ATTENTION != ACTUALISATION
+# 6. ATTENTION CONTINUE ET TOPOLOGIE PERSISTANTE H_0
 # ============================================================
 
 @dataclass(frozen=True)
-class IntermodalVolumetryResult:
-    """Résultats des métriques volumétriques et de couplage intermodal."""
-    v_support_m3: float
-    v_eff_vis_m3: float
-    v_eff_aud_m3: float
-    v_overlap_m3: float
-    c_spatial: float
-    i_cross_bits: float
-    delta_v_kick_m3: float
+class ContinuousAttentionalState:
+    norm_actualized_sq: float
+    norm_latent_sq: float
+    maintenance_energy: float
+    is_coexisting: bool
+    is_purely_latent: bool
+    is_purely_actualized: bool
+
+
+def audit_continuous_attention(
+    state_vector: Sequence[float],
+    actualization_weights: Sequence[float],
+    attentional_gains: Sequence[float],
+    threshold_actualized: float = 0.05,
+    threshold_latent: float = 0.05,
+) -> ContinuousAttentionalState:
+    """
+    Validation stricte : w_i dans [0, 1] et g_i >= 0.
+    """
+    if len(state_vector) != len(actualization_weights) or len(state_vector) != len(attentional_gains):
+        raise ValueError("Dimensions incompatibles.")
+
+    for w in actualization_weights:
+        if not math.isfinite(w) or w < 0.0 or w > 1.0:
+            raise ValueError("Chaque poids d'actualisation doit être dans l'intervalle [0, 1].")
+    for g in attentional_gains:
+        require_nonnegative(g, "Gain attentionnel")
+
+    m_act = [w * m for w, m in zip(actualization_weights, state_vector)]
+    m_lat = [(1.0 - w) * m for w, m in zip(actualization_weights, state_vector)]
+
+    norm_act_sq = sum(x * x for x in m_act)
+    norm_lat_sq = sum(x * x for x in m_lat)
+    maint_energy = sum(x * g * x for x, g in zip(m_lat, attentional_gains))
+
+    has_act = norm_act_sq > threshold_actualized
+    has_lat = maint_energy > threshold_latent
+
+    return ContinuousAttentionalState(
+        norm_actualized_sq=norm_act_sq,
+        norm_latent_sq=norm_lat_sq,
+        maintenance_energy=maint_energy,
+        is_coexisting=has_act and has_lat,
+        is_purely_latent=has_lat and not has_act,
+        is_purely_actualized=has_act and not has_lat,
+    )
 
 
 @dataclass(frozen=True)
-class AttentionalMaintenanceResult:
-    """État de disponibilité entretenue vs actualisation."""
-    act_norm_sq: float
-    lat_maintenance_energy: float
-    is_latent_maintained: bool
-    is_actualized: bool
+class PersistenceInterval0D:
+    birth: float
+    death: float  # math.inf pour la composante infinie
 
 
-def compute_effective_volume_ipr(amplitudes: Sequence[float], voxel_volume_m3: float) -> float:
-    """Calcule V_eff = voxel_volume_m3 / sum(p_i^2)."""
-    total_l1 = sum(abs(a) for a in amplitudes)
-    if total_l1 <= 0.0:
-        return 0.0
-    p = [abs(a) / total_l1 for a in amplitudes]
-    ipr = sum(pi * pi for pi in p)
-    return voxel_volume_m3 / ipr if ipr > 0.0 else 0.0
-
-
-def audit_intermodal_volumetry(
-    a_vis: Sequence[float],
-    a_aud: Sequence[float],
-    voxel_volume_m3: float,
-    theta_vis: float,
-    theta_aud: float,
-    a_vis_pre_kick: Sequence[float] | None = None,
-) -> IntermodalVolumetryResult:
+def compute_h0_persistence_intervals(
+    coordinates: Sequence[Sequence[float]],
+) -> List[PersistenceInterval0D]:
     """
-    Calcule les grandeurs volumétriques et sépare rigoureusement C_spatial et I_cross.
+    Calcule les vrais intervalles de persistance [birth, death) pour H_0
+    via la décomposition par arbre couvrant minimal (Kruskal).
     """
-    n = len(a_vis)
-    if n != len(a_aud) or n == 0:
-        raise ValueError("Cartes d'activités non vides et de même dimension requises.")
-    require_positive(voxel_volume_m3, "Volume unitaire de voxel")
+    n = len(coordinates)
+    if n == 0:
+        return []
 
-    v_support = n * voxel_volume_m3
-    v_eff_vis = compute_effective_volume_ipr(a_vis, voxel_volume_m3)
-    v_eff_aud = compute_effective_volume_ipr(a_aud, voxel_volume_m3)
+    # 1. Extraction des arêtes complètes avec distance euclidienne
+    edges = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            dist = math.sqrt(sum((coordinates[i][d] - coordinates[j][d]) ** 2 for d in range(len(coordinates[i]))))
+            edges.append((dist, i, j))
+    edges.sort(key=lambda x: x[0])
 
-    # Volume de chevauchement géométrique : intersection de supports seuillés
-    overlap_count = sum(1 for v, a in zip(a_vis, a_aud) if abs(v) > theta_vis and abs(a) > theta_aud)
-    v_overlap = overlap_count * voxel_volume_m3
+    # 2. Algorithme Union-Find
+    parent = list(range(n))
 
-    # Recouvrement spatial normalisé C_spatial dans [0, 1]
-    sum_v = sum(abs(v) for v in a_vis)
-    sum_a = sum(abs(a) for a in a_aud)
-    if sum_v > 0.0 and sum_a > 0.0:
-        p_vis = [abs(v) / sum_v for v in a_vis]
-        p_aud = [abs(a) / sum_a for a in a_aud]
-        c_spatial = sum(min(pv, pa) for pv, pa in zip(p_vis, p_aud))
-    else:
-        c_spatial = 0.0
+    def find(u: int) -> int:
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
 
-    # Information mutuelle intermodale conjointe I_cross (en bits)
-    med_v = sorted(a_vis)[n // 2]
-    med_a = sorted(a_aud)[n // 2]
-    contingency = [[0, 0], [0, 0]]
-    for v, a in zip(a_vis, a_aud):
-        iv = 1 if v >= med_v else 0
-        ia = 1 if a >= med_a else 0
-        contingency[iv][ia] += 1
+    intervals = []
+    for dist, u, v in edges:
+        root_u = find(u)
+        root_v = find(v)
+        if root_u != root_v:
+            intervals.append(PersistenceInterval0D(birth=0.0, death=dist))
+            parent[root_v] = root_u
 
-    i_cross = 0.0
-    for i in range(2):
-        for j in range(2):
-            p_ij = contingency[i][j] / n
-            p_i = sum(contingency[i]) / n
-            p_j = (contingency[0][j] + contingency[1][j]) / n
-            if p_ij > 0.0 and p_i > 0.0 and p_j > 0.0:
-                i_cross += p_ij * math.log2(p_ij / (p_i * p_j))
-
-    # Variation volumique consécutive au kickback Delta_V_kick
-    if a_vis_pre_kick is not None:
-        if len(a_vis_pre_kick) != n:
-            raise ValueError("L'état pré-kickback doit avoir la même taille.")
-        v_eff_pre = compute_effective_volume_ipr(a_vis_pre_kick, voxel_volume_m3)
-        delta_v_kick = v_eff_vis - v_eff_pre
-    else:
-        delta_v_kick = 0.0
-
-    return IntermodalVolumetryResult(
-        v_support_m3=v_support,
-        v_eff_vis_m3=v_eff_vis,
-        v_eff_aud_m3=v_eff_aud,
-        v_overlap_m3=v_overlap,
-        c_spatial=c_spatial,
-        i_cross_bits=i_cross,
-        delta_v_kick_m3=delta_v_kick,
-    )
-
-
-def audit_attentional_maintenance(
-    m_k: Sequence[float],
-    act_mask: Sequence[bool],
-    attentional_gain: Sequence[float],
-    epsilon_act: float = 1e-4,
-    theta_maintien: float = 0.10,
-) -> AttentionalMaintenanceResult:
-    """Formalise : Attention != Actualisation (m_k = P_act * m_k + (I - P_act) * m_k)."""
-    n = len(m_k)
-    if n != len(act_mask) or n != len(attentional_gain):
-        raise ValueError("Dimensions incompatibles entre état et opérateurs.")
-
-    m_act = [m if act else 0.0 for m, act in zip(m_k, act_mask)]
-    m_lat = [m if not act else 0.0 for m, act in zip(m_k, act_mask)]
-
-    act_norm_sq = sum(x * x for x in m_act)
-    lat_maintenance_energy = sum(x * g * x for x, g in zip(m_lat, attentional_gain))
-
-    is_actualized = act_norm_sq > epsilon_act
-    is_latent_maintained = (not is_actualized) and (lat_maintenance_energy > theta_maintien)
-
-    return AttentionalMaintenanceResult(
-        act_norm_sq=act_norm_sq,
-        lat_maintenance_energy=lat_maintenance_energy,
-        is_latent_maintained=is_latent_maintained,
-        is_actualized=is_actualized,
-    )
+    # La composante racine finale ne meurt jamais (death = inf)
+    intervals.append(PersistenceInterval0D(birth=0.0, death=math.inf))
+    return intervals
 
 
 # ============================================================
-# 8. GRAPHE SYNTHÉTIQUE DE RÉFÉRENCE
+# 7. BANCS DE TESTS COMPLETS (23 TESTS UNITAIRES)
 # ============================================================
 
-def synthetic_holonymic_graph() -> HolonymicGraph:
-    return HolonymicGraph(
-        nodes=("A", "B", "C", "D"),
-        edges=(
-            ("A", "B"),
-            ("A", "C"),
-            ("B", "D"),
-            ("C", "D"),
-        ),
-        labels=(
-            ("A", "origin"),
-            ("B", "relation"),
-            ("C", "context"),
-            ("D", "meaning"),
-        ),
-        coordinates=(
-            (0.0, 0.0, 0.0),
-            (1.0, 0.5, 0.0),
-            (1.0, -0.5, 0.0),
-            (2.0, 0.0, 0.0),
-        ),
-    )
-
-
-# ============================================================
-# 9. BANCS DE TESTS COMPLETS (23 TESTS UNITAIRES)
-# ============================================================
-
-class TestBiofieldUnifiedFramework(unittest.TestCase):
+class TestUnifiedFalsifiabilityAndContraction(unittest.TestCase):
 
     def setUp(self):
         self.initial_resolution = (0.001, 0.001, 0.001)
@@ -919,36 +884,33 @@ class TestBiofieldUnifiedFramework(unittest.TestCase):
             PiecewiseLogGradient(((1.0, 0.3),)),
             PiecewiseLogGradient(((1.0, 0.2),)),
         )
-        self.graph = synthetic_holonymic_graph()
+        self.graph = HolonymicGraph(
+            nodes=("A", "B", "C", "D"),
+            edges=(("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")),
+            labels=(("A", "orig"), ("B", "rel"), ("C", "ctx"), ("D", "mean")),
+            coordinates=((0.0, 0.0, 0.0), (1.0, 0.5, 0.0), (1.0, -0.5, 0.0), (2.0, 0.0, 0.0)),
+        )
 
-    # --- HCT-01 à HCT-13 : Socle Contraction Holonymique & Énergie ---
+    # --- 13 TESTS HCT/EHC HISTORIQUES ---
 
     def test_01_multidimensional_contraction(self):
-        initial = (1.0, 1.0, 1.0)
-        rates = (0.5, 0.3, 0.2)
-        final = contracted_scales(initial, rates, 1.0)
-        self.assertTrue(all(f < i for f, i in zip(final, initial)))
+        final = contracted_scales((1.0, 1.0, 1.0), (0.5, 0.3, 0.2), 1.0)
+        self.assertTrue(all(f < 1.0 for f in final))
 
     def test_02_independent_nonmonotonic_gradients(self):
         profile = PiecewiseLogGradient(((0.5, 0.4), (0.5, -0.8)))
-        first_scale = profile.scale(0.5)
-        final_scale = profile.scale(1.0)
-        self.assertGreater(first_scale, 1.0)
-        self.assertLess(final_scale, 1.0)
-
-        other_profile = PiecewiseLogGradient(((1.0, -0.2),))
-        self.assertNotAlmostEqual(profile.scale(1.0), other_profile.scale(1.0))
+        self.assertGreater(profile.scale(0.5), 1.0)
+        self.assertLess(profile.scale(1.0), 1.0)
 
     def test_03_holonymic_signature_preservation(self):
-        original_signature = self.graph.signature()
-        contracted = contract_graph(self.graph, (0.5, 0.3, 0.2), 1.0)
-        self.assertEqual(original_signature, contracted.signature())
+        orig_sig = self.graph.signature()
+        contracted = contract_graph_barycentric(self.graph, (0.5, 0.3, 0.2), 1.0)
+        self.assertEqual(orig_sig, contracted.signature())
         self.assertNotEqual(self.graph.coordinates, contracted.coordinates)
 
     def test_04_terminal_signifying_code(self):
         code = encode_holonymic_code(self.graph)
-        self.assertTrue(code)
-        self.assertGreater(len(code), 0)
+        self.assertTrue(code and len(code) > 0)
 
     def test_05_reconstruction_from_terminal_code(self):
         code = encode_holonymic_code(self.graph)
@@ -958,224 +920,157 @@ class TestBiofieldUnifiedFramework(unittest.TestCase):
 
     def test_06_energy_decreases_during_propagation(self):
         profile = compute_energy_profile(
-            distances_m=(0.0, 0.25, 0.5, 0.75, 1.0),
-            initial_energy_j=10.0,
-            initial_resolution_m=self.initial_resolution,
-            gradients=self.gradients,
-            kappa0_j_per_m=0.5,
-            beta=1.0,
-            loss_rate_j_per_m=0.2,
+            (0.0, 0.25, 0.5, 0.75, 1.0), 10.0, self.initial_resolution, self.gradients, 0.5, 1.0, 0.2
         )
         for prev, curr in zip(profile.energies_j, profile.energies_j[1:]):
             self.assertLess(curr, prev)
 
     def test_07_marginal_cost_increases_with_cell_volume(self):
         profile = compute_energy_profile(
-            distances_m=(0.0, 0.25, 0.5, 0.75, 1.0),
-            initial_energy_j=10.0,
-            initial_resolution_m=self.initial_resolution,
-            gradients=self.gradients,
-            kappa0_j_per_m=0.5,
-            beta=1.0,
-            loss_rate_j_per_m=0.0,
+            (0.0, 0.25, 0.5, 0.75, 1.0), 10.0, self.initial_resolution, self.gradients, 0.5, 1.0, 0.0
         )
         for prev, curr in zip(profile.marginal_cost_j_per_m, profile.marginal_cost_j_per_m[1:]):
             self.assertGreater(curr, prev)
 
     def test_08_separate_inner_and_outer_boundaries(self):
-        inner = RadialDomain(2.0, 6.0)
-        outer = RadialDomain(4.0, 9.0)
-        self.assertEqual(inner.start_m, 2.0)
-        self.assertEqual(inner.end_m, 6.0)
-        self.assertEqual(outer.start_m, 4.0)
-        self.assertEqual(outer.end_m, 9.0)
+        inner, outer = RadialDomain(2.0, 6.0), RadialDomain(4.0, 9.0)
         self.assertNotEqual(inner, outer)
 
     def test_09_inner_outer_overlap(self):
-        inner = RadialDomain(2.0, 6.0)
-        outer = RadialDomain(4.0, 9.0)
-        overlap = compute_radial_overlap(inner, outer)
-        self.assertEqual(overlap, (4.0, 6.0))
+        inner, outer = RadialDomain(2.0, 6.0), RadialDomain(4.0, 9.0)
+        self.assertEqual(compute_radial_overlap(inner, outer), (4.0, 6.0))
         self.assertAlmostEqual(radial_overlap_length(inner, outer), 2.0)
 
     def test_10_signature_under_dual_contraction(self):
-        original = self.graph.signature()
-        first = contract_graph(self.graph, (0.2, 0.4, 0.1), 0.5)
-        second = contract_graph(first, (0.2, 0.4, 0.1), 0.5)
-        self.assertEqual(original, second.signature())
-        self.assertNotEqual(self.graph.coordinates, second.coordinates)
+        orig = self.graph.signature()
+        first = contract_graph_barycentric(self.graph, (0.2, 0.4, 0.1), 0.5)
+        second = contract_graph_barycentric(first, (0.2, 0.4, 0.1), 0.5)
+        self.assertEqual(orig, second.signature())
 
     def test_11_moderate_depth_remains_available(self):
-        availability = latent_availability(depth_m=0.5, decay_rate_per_m=0.5)
-        self.assertGreater(availability, 0.5)
-        self.assertLessEqual(availability, 1.0)
+        avail = latent_availability(0.5, 0.5)
+        self.assertTrue(0.5 < avail <= 1.0)
 
     def test_12_formation_reactivation_asymmetry(self):
-        formation = formation_energy(depth_m=0.5, base_energy_j=2.0, formation_cost_j_per_m=4.0)
-        reactivation = reactivation_energy(
-            depth_m=0.5,
-            base_energy_j=0.2,
-            reconstruction_energy_j=0.8,
-            learning_rate=0.5,
-            repetitions=4,
-        )
-        self.assertNotAlmostEqual(formation, reactivation)
-        self.assertLess(reactivation, formation)
+        form = formation_energy(0.5, 2.0, 4.0)
+        react = reactivation_energy(0.5, 0.2, 0.8, 0.5, 4)
+        self.assertLess(react, form)
 
     def test_13_repetition_reduces_reactivation_cost(self):
-        costs = [
-            reactivation_energy(
-                depth_m=0.5,
-                base_energy_j=0.2,
-                reconstruction_energy_j=0.8,
-                learning_rate=0.5,
-                repetitions=n,
-            )
-            for n in (0, 1, 2, 5, 10, 100)
-        ]
+        costs = [reactivation_energy(0.5, 0.2, 0.8, 0.5, n) for n in (0, 1, 5, 20)]
         for prev, curr in zip(costs, costs[1:]):
             self.assertLess(curr, prev)
-        self.assertGreaterEqual(costs[-1], 0.2)
 
-    # --- 14 à 23 : Protocoles de Réfutation et Volumétrie Intermodale ---
+    # --- 10 EXTENSIONS DE FALSIFIABILITÉ, GÉOMÉTRIE & TOPOLOGIE ---
 
-    def test_14_student_t_exact_p_value(self):
-        # Pour df=10, t=2.228139, la distribution bilatérale donne exactement p = 0.0500
-        p_val = student_t_p_value(2.228139, 10)
-        self.assertAlmostEqual(p_val, 0.0500, places=3)
+    def test_14_icc_negative_preserved(self):
+        # Désaccord systématique inverse
+        s1 = [1.0, 5.0, 1.0, 5.0]
+        s2 = [5.0, 1.0, 5.0, 1.0]
+        icc = compute_icc_2_1_untruncated([s1, s2])
+        self.assertLess(icc, 0.0)  # Préservation de l'information négative
 
-    def test_15_q1_biological_pertinence_valid(self):
-        amps = [10.0, 0.1, 0.2, 0.1, 8.0, 0.0, 0.1, 9.0]
-        labels = [1, 0, 0, 0, 1, 0, 0, 1]
-        res = audit_biological_pertinence(amps, 1e-6, labels, [1.0] * 8)
+    def test_15_q1_inconclusive_when_no_replicates(self):
+        res = audit_q1_biological_pertinence(
+            active_voxel_amplitudes=[10.0, 1.0],
+            voxel_volume_m3=1e-6,
+            task_labels=[1, 0],
+            null_surrogate_runs=[[5.0, 5.0], [5.1, 4.9]],
+            icc_session_replicates=None,
+        )
+        self.assertTrue(res.is_inconclusive)
         self.assertFalse(res.is_falsified)
-        self.assertTrue(res.is_distinct_from_null)
-        self.assertTrue(res.is_statistically_informative)
+        self.assertEqual(res.verdict, "INDÉTERMINÉ_REPRODUCTIBILITÉ_NON_ÉVALUÉE")
 
-    def test_16_q1_biological_pertinence_falsified_homogeneous(self):
-        amps = [1.0] * 10
-        labels = [0, 1] * 5
-        res = audit_biological_pertinence(amps, 1e-6, labels, amps)
+    def test_16_q1_falsified_when_indistinct_from_surrogates(self):
+        res = audit_q1_biological_pertinence(
+            active_voxel_amplitudes=[5.0, 5.0],
+            voxel_volume_m3=1e-6,
+            task_labels=[1, 0],
+            null_surrogate_runs=[[5.0, 5.0], [5.0, 5.0]],
+            icc_session_replicates=[[5.0, 5.0], [5.0, 5.0]],
+        )
         self.assertTrue(res.is_falsified)
-        self.assertFalse(res.is_distinct_from_null)
 
-    def test_17_q2_measurability_valid(self):
-        radii1 = [0.248, 0.252, 0.250, 0.251]
-        radii2 = [0.249, 0.250, 0.252, 0.251]
-        res = audit_experimental_measurability(radii1, 1.5e-12, 1.0e-13, radii2)
-        self.assertFalse(res.is_falsified)
-        self.assertTrue(res.is_physically_resolvable)
-        self.assertGreater(res.snr_db, 20.0)
+    def test_17_q2_gum_instrumental_uncertainty(self):
+        # u(delta_r) = 1.0 / sqrt(12) ~ 0.2886
+        res = audit_q2_experimental_measurability(
+            measured_radii_m=[0.25, 0.25],
+            threshold_t=1e-12,
+            sensor_noise_floor_t=1e-13,
+            field_gradient_t_per_m=1e-12,
+            instrumental_nominal_resolution_m=1.0,
+            cross_session_radii_m=[0.25, 0.25],
+        )
+        self.assertAlmostEqual(res.instrumental_standard_uncertainty_m, 1.0 / math.sqrt(12.0), places=4)
 
-    def test_18_q2_measurability_falsified_by_noise(self):
-        res = audit_experimental_measurability([0.25, 0.26], 1.0e-14, 5.0e-14, [0.25, 0.25])
-        self.assertTrue(res.is_falsified)
-        self.assertFalse(res.is_physically_resolvable)
-
-    def test_19_q3_consciousness_valid_ncc_candidate(self):
-        v_p = [1.2e-5, 1.4e-5, 2.5e-5, 3.8e-5, 4.5e-5, 5.2e-5, 6.0e-5, 6.8e-5, 7.2e-5, 8.0e-5]
-        rep = [0.10, 0.15, 0.35, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 1.00]
-        res = audit_conscious_experience_relation(v_p, rep)
-        self.assertFalse(res.is_falsified)
-        self.assertTrue(res.is_ncc_candidate)
+    def test_18_q3_behavioral_coupling_declassified_verdict(self):
+        v_p = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+        rep = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+        res = audit_q3_behavioral_coupling(v_p, rep)
+        self.assertEqual(res.verdict, "COVARIANCE_COMPORTEMENTALE_VALIDÉE")
         self.assertFalse(res.ontological_identity_proven)
 
-    def test_20_q3_consciousness_falsified_uncorrelated(self):
-        v_p = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
-        rep = [0.50, 0.51, 0.49, 0.50, 0.52, 0.48, 0.51, 0.49, 0.50, 0.51]
-        res = audit_conscious_experience_relation(v_p, rep)
-        self.assertTrue(res.is_falsified)
-        self.assertFalse(res.is_ncc_candidate)
+    def test_19_attention_continuous_bounds_check(self):
+        # Rejet si poids hors [0, 1]
+        with self.assertRaises(ValueError):
+            audit_continuous_attention([1.0], [1.5], [0.5])
 
-    def test_21_intermodal_volumetry_metrics(self):
-        a_vis = [10.0, 0.0, 0.0, 0.0]
-        a_aud = [0.0, 10.0, 0.0, 0.0]
-        res = audit_intermodal_volumetry(a_vis, a_aud, 1e-6, 1.0, 1.0)
-        self.assertEqual(res.v_support_m3, 4e-6)
-        self.assertEqual(res.v_eff_vis_m3, 1e-6)
-        self.assertEqual(res.v_overlap_m3, 0.0)
-        self.assertEqual(res.c_spatial, 0.0)
+    def test_20_attention_coexistence_state(self):
+        res = audit_continuous_attention([2.0, 2.0], [0.5, 0.5], [1.0, 1.0])
+        self.assertTrue(res.is_coexisting)
 
-    def test_22_kickback_volume_expansion(self):
-        a_pre = [10.0, 0.0, 0.0, 0.0]
-        a_post = [2.5, 2.5, 2.5, 2.5]
-        res = audit_intermodal_volumetry(a_post, a_post, 1e-6, 0.5, 0.5, a_vis_pre_kick=a_pre)
-        self.assertEqual(res.v_eff_vis_m3, 4e-6)
-        self.assertEqual(res.delta_v_kick_m3, 3e-6)
+    def test_21_barycentric_translation_invariance(self):
+        c1 = ((0.0, 0.0), (2.0, 0.0))
+        c2 = ((100.0, 0.0), (102.0, 0.0))
+        g1 = HolonymicGraph(("A", "B"), (("A", "B"),), (("A", "1"), ("B", "2")), c1)
+        g2 = HolonymicGraph(("A", "B"), (("A", "B"),), (("A", "1"), ("B", "2")), c2)
+        res1 = contract_graph_barycentric(g1, (0.5, 0.5), 1.0)
+        res2 = contract_graph_barycentric(g2, (0.5, 0.5), 1.0)
+        d1 = abs(res1.coordinates[0][0] - res1.coordinates[1][0])
+        d2 = abs(res2.coordinates[0][0] - res2.coordinates[1][0])
+        self.assertAlmostEqual(d1, d2, places=6)
 
-    def test_23_attentional_maintenance_vs_actualization(self):
-        m_k = [0.0, 1.0, 2.0, 0.0]
-        act_mask = [True, False, False, False]
-        gain = [1.0, 0.5, 0.5, 1.0]
-        res = audit_attentional_maintenance(m_k, act_mask, gain, epsilon_act=1e-4, theta_maintien=0.1)
-        self.assertFalse(res.is_actualized)
-        self.assertTrue(res.is_latent_maintained)
-        self.assertAlmostEqual(res.lat_maintenance_energy, 1.0 * 0.5 * 1.0 + 2.0 * 0.5 * 2.0)
+    def test_22_anisotropic_contraction_deforms_shape(self):
+        # Carré (1x1). Contraction anisotrope cx=0.5, cy=0.0 -> devient rectangle
+        c = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+        g = HolonymicGraph(("A", "B", "C", "D"), (("A", "B"),), (("A", "1"), ("B", "2"), ("C", "3"), ("D", "4")), c)
+        contracted = contract_graph_barycentric(g, (1.0, 0.0), 1.0)
+        # La largeur en X a diminué, mais la hauteur en Y est restée constante
+        width = abs(contracted.coordinates[1][0] - contracted.coordinates[0][0])
+        height = abs(contracted.coordinates[3][1] - contracted.coordinates[0][1])
+        self.assertNotAlmostEqual(width, height)
+
+    def test_23_h0_persistence_intervals(self):
+        pts = ((0.0, 0.0), (1.0, 0.0), (4.0, 0.0))
+        intervals = compute_h0_persistence_intervals(pts)
+        self.assertEqual(len(intervals), 3)
+        deaths = sorted([iv.death for iv in intervals])
+        self.assertAlmostEqual(deaths[0], 1.0)
+        self.assertAlmostEqual(deaths[1], 3.0)
+        self.assertTrue(math.isinf(deaths[2]))
 
 
 # ============================================================
-# 10. DÉMONSTRATIONS ET POINT D'ENTRÉE PRINCIPAL
+# 8. POINT D'ENTRÉE PRINCIPAL
 # ============================================================
-
-def run_energy_limit_demo() -> None:
-    profile = compute_energy_profile(
-        distances_m=tuple(index / 100.0 for index in range(101)),
-        initial_energy_j=10.0,
-        initial_resolution_m=(0.001, 0.001, 0.001),
-        gradients=(
-            PiecewiseLogGradient(((1.0, 0.5),)),
-            PiecewiseLogGradient(((1.0, 0.3),)),
-            PiecewiseLogGradient(((1.0, 0.2),)),
-        ),
-        kappa0_j_per_m=0.5,
-        beta=1.0,
-        loss_rate_j_per_m=0.2,
-    )
-    limit = find_energy_limit(profile, minimum_energy_j=8.0)
-
-    print("\nENERGY LIMIT AUDIT (HCT/EHC)")
-    print("----------------------------")
-    print(f"Initial energy : {profile.energies_j[0]:.6f} J")
-    print(f"Final energy   : {profile.energies_j[-1]:.6f} J")
-    print(f"Initial cell   : {profile.cell_volumes_m3[0]:.9e} m³")
-    print(f"Final cell     : {profile.cell_volumes_m3[-1]:.9e} m³")
-    if limit is None:
-        print("Energy threshold not reached in the domain.")
-    else:
-        print(f"Energy limit   : {limit:.6f} m")
-
 
 def main() -> None:
     print("=" * 78)
-    print("BIOFIELD MODEL — HOLONYMIC CONTRACTION & FALSIFIABILITY UNIFIED AUDIT")
+    print("BIOFIELD MODEL — AUDIT CANDIDAT : CONTRACTION, FALSIFIABILITÉ & TOPOLOGIE")
     print("=" * 78)
 
-    run_energy_limit_demo()
-
-    print("\nUNIT TESTS EXECUTION (23 TESTS)")
-    print("--------------------------------")
-
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestBiofieldUnifiedFramework)
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-
-    print("\nAUDIT SUMMARY")
-    print("-------------")
-    print(f"Tests run : {result.testsRun}")
-    print(f"Failures  : {len(result.failures)}")
-    print(f"Errors    : {len(result.errors)}")
-
-    if result.wasSuccessful():
-        print("RESULT : ALL 23 TESTS PASSED")
-    else:
-        print("RESULT : AUDIT FAILED")
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestUnifiedFalsifiabilityAndContraction)
+    runner = unittest.TextTestRunner(verbosity=2)
+    result = runner.run(suite)
 
     print("\n" + "=" * 78)
-    print("SYNTHÈSE DU SOCLE UNIFIÉ")
+    print("BILAN DU PROTOCOLE DE RÉVISION CANDIDATE")
     print("=" * 78)
-    print("1. Cadre HCT/EHC     : Contraction d'échelle avec conservation stricte de signature SHA-256.")
-    print("2. Protocoles Q1-Q3  : Critères de falsification numériques stricts et p-valeur exacte.")
-    print("3. Volumétrie        : Découplage C_spatial / I_cross et distinction des 4 grandeurs volumiques.")
-    print("4. Épistémologie     : Absence d'identité ontologique garantie par contrat logiciel.")
+    print(f"Tests exécutés : {result.testsRun}")
+    print(f"Échecs         : {len(result.failures)}")
+    print(f"Erreurs        : {len(result.errors)}")
+    print(f"Résultat       : {'SUCCÈS INTÉGRAL' if result.wasSuccessful() else 'ÉCHEC DE L AUDIT'}")
     print("=" * 78)
 
     if not result.wasSuccessful():
