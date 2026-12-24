@@ -58,6 +58,10 @@ Réactivation associative :
 L'activation indirecte est produite par les relations voisines,
 pondérées par les liens associatifs et leur disponibilité.
 
+Le score de réactivation indirecte correspond directement à
+l'activation indirecte calculée. La disponibilité de la cible
+n'est donc pas appliquée une seconde fois au score.
+
 Les associations sont évaluées sur un seul niveau de voisinage.
 Aucune propagation récursive illimitée n'est postulée.
 
@@ -78,7 +82,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 import unittest
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 
 # ============================================================
@@ -148,10 +152,14 @@ class Association:
 
     def __post_init__(self) -> None:
         if not self.source_id.strip() or not self.target_id.strip():
-            raise ValueError("Les identifiants d'association sont obligatoires.")
+            raise ValueError(
+                "Les identifiants d'association sont obligatoires."
+            )
 
         if self.source_id == self.target_id:
-            raise ValueError("Une relation ne peut pas être associée à elle-même.")
+            raise ValueError(
+                "Une relation ne peut pas être associée à elle-même."
+            )
 
         _unit_interval(self.weight, "association weight")
 
@@ -210,7 +218,9 @@ class TemporalRelationalBridge:
 
         self._specs: dict[str, RelationSpec] = {}
         self._states: dict[str, RelationState] = {}
-        self._associations: dict[tuple[str, str], Association] = {}
+        self._associations: dict[
+            tuple[str, str], Association
+        ] = {}
         self._records: list[TemporalRecord] = []
 
         self._current_time: float | None = None
@@ -310,7 +320,9 @@ class TemporalRelationalBridge:
         self.add_relation(
             relation_id=str(event.event_id),
             half_life=half_life,
-            initial_availability=float(event.appearance_probability),
+            initial_availability=float(
+                event.appearance_probability
+            ),
             reinforcement=reinforcement,
             metadata=metadata,
         )
@@ -543,9 +555,10 @@ class TemporalRelationalBridge:
                 current_time,
             )
 
-            reactivation_score = (
-                indirect_value * state.availability
-            )
+            # Correction :
+            # indirect_value inclut déjà la disponibilité de la cible.
+            # Ne pas multiplier une seconde fois par state.availability.
+            reactivation_score = indirect_value
 
             snapshots.append(
                 RelationSnapshot(
@@ -672,7 +685,9 @@ def availability_after_inactivity(
     elapsed = _finite(elapsed_time, "elapsed_time")
 
     if elapsed < 0.0:
-        raise ValueError("elapsed_time doit être positif ou nul.")
+        raise ValueError(
+            "elapsed_time doit être positif ou nul."
+        )
 
     half = _positive(half_life, "half_life")
 
@@ -686,7 +701,10 @@ def temporal_availability_ratio(
     activation: float,
 ) -> float | None:
 
-    available = _unit_interval(availability, "availability")
+    available = _unit_interval(
+        availability,
+        "availability",
+    )
     active = _unit_interval(activation, "activation")
 
     if available == 0.0:
@@ -874,7 +892,10 @@ def print_report(audit: TemporalAudit) -> None:
     print("- L'activation indirecte est limitée à un voisinage.")
     print("- Aucun volume physique n'est calculé.")
     print("- Aucune mesure cérébrale n'est inférée.")
-    print("- La disponibilité n'est pas une preuve de conservation mnésique.")
+    print(
+        "- La disponibilité n'est pas une preuve "
+        "de conservation mnésique."
+    )
 
     print("\nAudit terminé.")
 
@@ -1026,6 +1047,52 @@ class TestAssociations(unittest.TestCase):
         self.assertEqual(
             snapshots["B"].state,
             "active",
+        )
+
+        # Le score est égal à l'activation indirecte.
+        # La disponibilité n'est pas multipliée une seconde fois.
+        self.assertAlmostEqual(
+            snapshots["B"].reactivation_score,
+            0.8,
+        )
+
+    def test_association_score_uses_target_availability_once(self):
+
+        self.bridge.add_relation(
+            "D",
+            100.0,
+            initial_availability=0.5,
+        )
+
+        self.bridge.add_association(
+            "A",
+            "D",
+            0.8,
+            bidirectional=False,
+        )
+
+        record = self.bridge.advance(
+            0.0,
+            "activation_A",
+            {"A": 1.0},
+        )
+
+        snapshots = {
+            item.relation_id: item
+            for item in record.snapshots
+        }
+
+        # 1.0 * 0.8 * 0.5 = 0.4
+        # L'ancien calcul aurait multiplié encore par 0.5,
+        # donnant incorrectement 0.2.
+        self.assertAlmostEqual(
+            snapshots["D"].reactivation_score,
+            0.4,
+        )
+
+        self.assertAlmostEqual(
+            snapshots["D"].activation,
+            0.4,
         )
 
     def test_association_requires_known_relations(self):
