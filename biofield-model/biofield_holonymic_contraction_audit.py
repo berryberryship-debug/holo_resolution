@@ -4,7 +4,7 @@
 BIOFIELD MODEL — Holonymic Contraction, Energy Audit & Associative Reactivation
 Author: Xioranne Lessard
 Laboratory: Axiomes Base Labs
-Version: Unified Engine v2.2 (Audited Corrections)
+Version: Unified Engine v2.3 (Audited Corrections & Hardened Coverage)
 
 Architecture (4 layers)
 -----------------------
@@ -85,8 +85,10 @@ def require_not_bool(value: object, name: str) -> None:
 
 
 def require_finite(value: float, name: str) -> float:
-    """Validate and cast a value to float, rejecting booleans, NaN and inf."""
+    """Validate and cast a value to float, rejecting booleans, strings, bytes, NaN and inf."""
     require_not_bool(value, name)
+    if isinstance(value, (str, bytes, bytearray)):
+        raise TypeError(f"{name} must be numeric, got {type(value).__name__}")
     try:
         val = float(value)
     except (TypeError, ValueError) as exc:
@@ -549,6 +551,12 @@ def _integrate_loss_subinterval(
         if not math.isfinite(baseline_cost):
             raise OverflowError("baseline propagation energy loss overflowed")
 
+        if profile.kappa0 == 0.0:
+            total_loss += baseline_cost
+            if not math.isfinite(total_loss):
+                raise OverflowError("total propagation energy loss overflowed")
+            continue
+
         v_u0 = telemetry_cell_volume(u0, h0_m, granularity, dimensions)
         ratio_0 = _checked_cell_ratio_power(v_u0, effective_v0, profile.beta)
         k = granularity.gradient_at(u0)
@@ -705,7 +713,9 @@ def find_energy_limit_exact(
             lower = previous_distance
             upper = distance
             for _ in range(80):
-                midpoint = 0.5 * (lower + upper)
+                midpoint = lower + 0.5 * (upper - lower)
+                if midpoint == lower or midpoint == upper:
+                    break
                 partial_loss = _integrate_loss_subinterval(
                     previous_distance,
                     midpoint,
@@ -719,7 +729,7 @@ def find_energy_limit_exact(
                 else:
                     lower = midpoint
 
-            return 0.5 * (lower + upper)
+            return lower + 0.5 * (upper - lower)
 
         energy = end_energy
         previous_distance = distance
@@ -1274,7 +1284,7 @@ def execute_full_biofield_audit() -> Dict[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# Verification Suite: HCT-01 to HCT-20 & HAR-01 to HAR-10
+# Verification Suite: HCT-01 to HCT-20 & HAR-01 to HAR-10 (preserved intact)
 # ---------------------------------------------------------------------------
 
 class TestHolonymicContractionAudit(unittest.TestCase):
@@ -1586,6 +1596,458 @@ class TestHolonymicAssociativeReactivation(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Complementary Robustness & Coverage Suite: HRC-01 to HRC-16
+# ---------------------------------------------------------------------------
+
+class TestHolonymicRobustnessAndCoverage(unittest.TestCase):
+    """Complementary suite covering edge cases, validation paths, and dynamics."""
+
+    @staticmethod
+    def _encode_json_payload(obj: object) -> str:
+        raw = json.dumps(obj).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii")
+
+    def test_hrc_01_find_energy_limit_discrete_and_none(self) -> None:
+        rows = (
+            (0.0, 1.0, 2.0),
+            (0.5, 1.2, 1.0),
+            (1.0, 1.5, 0.4),
+            (1.5, 1.8, 0.0),
+        )
+        self.assertEqual(find_energy_limit(rows, minimum_energy=0.5), 1.0)
+        self.assertEqual(find_energy_limit(rows, minimum_energy=0.0), 1.5)
+        self.assertEqual(find_energy_limit(rows, minimum_energy=2.0), 0.0)
+
+        never_reached = ((0.0, 1.0, 2.0), (1.0, 1.5, 1.5))
+        self.assertIsNone(find_energy_limit(never_reached, minimum_energy=0.5))
+        self.assertIsNone(find_energy_limit_interpolated(never_reached, minimum_energy=0.5))
+
+    def test_hrc_02_find_energy_limit_validation_errors(self) -> None:
+        with self.assertRaises(TypeError):
+            find_energy_limit("invalid", 0.0)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            find_energy_limit((), 0.0)
+        with self.assertRaises(ValueError):
+            find_energy_limit(((0.0, 1.0),), 0.0)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            find_energy_limit(("012",), 0.0)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            find_energy_limit(((0.0, 1.0, 2.0), (0.0, 1.0, 1.0)), 0.0)
+        with self.assertRaises(ValueError):
+            find_energy_limit(((0.0, 1.0, 1.0), (1.0, 1.0, 1.5)), 0.0)
+
+        with self.assertRaises(ValueError):
+            find_energy_limit_interpolated(((0.0, 1.0, 2.0), (0.0, 1.0, 1.0)), 0.5)
+        with self.assertRaises(ValueError):
+            find_energy_limit_interpolated(((0.0, 1.0, 1.0), (1.0, 1.0, 1.5)), 0.5)
+        self.assertEqual(
+            find_energy_limit_interpolated(((0.0, 1.0, 0.3), (1.0, 1.0, 0.1)), 0.5),
+            0.0,
+        )
+
+    def test_hrc_03_trapezoidal_exact_when_constant_and_converges_when_curved(self) -> None:
+        zero_grad = PiecewiseLogGradient(((0.0, 0.0),))
+        ep_flat = EnergyProfile(initial_energy=5.0, baseline_loss_per_m=0.4, kappa0=0.6, beta=1.0)
+        dists_flat = (0.0, 1.0, 2.5)
+        rows_exact_flat = compute_energy_profile(dists_flat, ep_flat, 1.0, zero_grad, exact_analytical=True)
+        rows_trap_flat = compute_energy_profile(dists_flat, ep_flat, 1.0, zero_grad, exact_analytical=False)
+        for (_, _, e_ex), (_, _, e_tr) in zip(rows_exact_flat, rows_trap_flat):
+            self.assertAlmostEqual(e_ex, e_tr, places=12)
+
+        curved_grad = PiecewiseLogGradient(((0.0, 0.4),))
+        ep_curved = EnergyProfile(initial_energy=20.0, baseline_loss_per_m=0.1, kappa0=0.5, beta=1.0)
+        coarse = (0.0, 0.5, 1.0)
+        fine = tuple(i / 100.0 for i in range(101))
+
+        exact_end = compute_energy_profile(coarse, ep_curved, 1.0, curved_grad, dimensions=3, exact_analytical=True)[-1][2]
+        trap_coarse_end = compute_energy_profile(coarse, ep_curved, 1.0, curved_grad, dimensions=3, exact_analytical=False)[-1][2]
+        trap_fine_end = compute_energy_profile(fine, ep_curved, 1.0, curved_grad, dimensions=3, exact_analytical=False)[-1][2]
+
+        # Strict convexity makes trapezoidal rule overestimate loss (slightly lower energy)
+        self.assertLess(trap_coarse_end, exact_end)
+        err_coarse = abs(trap_coarse_end - exact_end)
+        err_fine = abs(trap_fine_end - exact_end)
+        self.assertLess(err_fine, 1e-3)
+        self.assertLess(err_fine, err_coarse)
+
+    def test_hrc_04_piecewise_energy_integration_matches_closed_form(self) -> None:
+        gran = PiecewiseLogGradient(((0.0, 0.2), (1.0, 0.5)))
+        ep = EnergyProfile(initial_energy=10.0, baseline_loss_per_m=0.1, kappa0=0.4, beta=0.5)
+        rows_direct = compute_energy_profile((0.0, 2.0), ep, 1.0, gran, dimensions=3, exact_analytical=True)
+        rows_split = compute_energy_profile((0.0, 1.0, 2.0), ep, 1.0, gran, dimensions=3, exact_analytical=True)
+
+        g1 = 3 * 0.5 * 0.2
+        g2 = 3 * 0.5 * 0.5
+        loss_1 = 0.1 * 1.0 + (0.4 / g1) * math.expm1(g1 * 1.0)
+        ratio_at_1 = math.exp(g1 * 1.0)
+        loss_2 = 0.1 * 1.0 + (0.4 * ratio_at_1 / g2) * math.expm1(g2 * 1.0)
+        expected_final = 10.0 - (loss_1 + loss_2)
+
+        self.assertAlmostEqual(rows_direct[-1][2], expected_final, places=12)
+        self.assertAlmostEqual(rows_split[-1][2], expected_final, places=12)
+
+    def test_hrc_05_tiny_gradient_taylor_branch_and_zero_kappa_guard(self) -> None:
+        k_tiny = 1e-9
+        dims = 3
+        gamma_tiny = dims * 1.0 * k_tiny  # 3e-9 < _TAYLOR_TOL (1e-7)
+        gran_tiny = PiecewiseLogGradient(((0.0, k_tiny),))
+        ep_tiny = EnergyProfile(initial_energy=10.0, baseline_loss_per_m=0.1, kappa0=2.0, beta=1.0)
+        rows = compute_energy_profile((0.0, 1.0), ep_tiny, 1.0, gran_tiny, dimensions=dims, exact_analytical=True)
+        expected_loss = 0.1 + (2.0 / gamma_tiny) * math.expm1(gamma_tiny)
+        self.assertAlmostEqual(rows[0][2] - rows[1][2], expected_loss, places=12)
+
+        # Zero kappa0 must skip granularity exponentiation and avoid spurious OverflowError
+        ep_zero_k = EnergyProfile(initial_energy=10.0, baseline_loss_per_m=0.5, kappa0=0.0, beta=1.0)
+        steep_grad = PiecewiseLogGradient(((0.0, 300.0),))
+        self.assertAlmostEqual(
+            _integrate_loss_subinterval(0.0, 1.0, ep_zero_k, 1.0, steep_grad, dimensions=3),
+            0.5,
+            places=12,
+        )
+        exact_root = find_energy_limit_exact((0.0, 1.0), ep_zero_k, 1.0, steep_grad, dimensions=3, minimum_energy=9.75)
+        self.assertIsNotNone(exact_root)
+        assert exact_root is not None
+        self.assertAlmostEqual(exact_root, 0.5, places=12)
+
+    def test_hrc_06_find_energy_limit_exact_piecewise_crossing(self) -> None:
+        gran_pw = PiecewiseLogGradient(((0.0, 0.0), (1.0, 0.5)))
+        ep_lin = EnergyProfile(initial_energy=2.0, baseline_loss_per_m=1.0, kappa0=0.0, beta=1.0)
+        root_lin = find_energy_limit_exact((0.0, 2.0), ep_lin, 1.0, gran_pw, dimensions=3, minimum_energy=0.4)
+        self.assertIsNotNone(root_lin)
+        assert root_lin is not None
+        self.assertAlmostEqual(root_lin, 1.6, places=12)
+
+        # Analytical root for exp(0.6 * r) - 1 = 1  =>  r = ln(2) / 0.6
+        gran_exp = PiecewiseLogGradient(((0.0, 0.2),))
+        ep_exp = EnergyProfile(initial_energy=2.0, baseline_loss_per_m=0.0, kappa0=0.6, beta=1.0)
+        root_exp = find_energy_limit_exact((0.0, 2.0), ep_exp, 1.0, gran_exp, dimensions=3, minimum_energy=1.0)
+        self.assertIsNotNone(root_exp)
+        assert root_exp is not None
+        self.assertAlmostEqual(root_exp, math.log(2.0) / 0.6, places=12)
+
+        self.assertEqual(
+            find_energy_limit_exact((0.0, 1.0), ep_lin, 1.0, gran_pw, minimum_energy=2.5),
+            0.0,
+        )
+        self.assertIsNone(
+            find_energy_limit_exact((0.0, 0.5), ep_lin, 1.0, gran_pw, minimum_energy=0.5),
+        )
+
+    def test_hrc_07_associative_cycle_sustained_forcing_and_saturation(self) -> None:
+        tx = TraceNode(label="X", depth=0.0, depth_scale=1.0, baseline_availability=1.0)
+        ty = TraceNode(label="Y", depth=0.0, depth_scale=1.0, baseline_availability=1.0)
+        cycle_net = AssociativeNetwork(
+            traces=(tx, ty),
+            weights=(("X", "Y", 0.8), ("Y", "X", 0.8)),
+            manifestation_threshold=0.5,
+            coupling_factor=1.0,
+        )
+        s0 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=0)
+        self.assertAlmostEqual(s0.activation_of("X"), 0.4, places=12)
+        self.assertEqual(s0.activation_of("Y"), 0.0)
+        self.assertFalse(s0.is_manifested("X"))
+
+        s1 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=1)
+        self.assertAlmostEqual(s1.activation_of("Y"), 0.32, places=12)
+
+        s2 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=2)
+        self.assertAlmostEqual(s2.activation_of("X"), 0.656, places=12)
+        self.assertTrue(s2.is_manifested("X"))
+        self.assertFalse(s2.is_manifested("Y"))
+
+        s3 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=3)
+        self.assertAlmostEqual(s3.activation_of("Y"), 0.5248, places=12)
+        self.assertTrue(s3.is_manifested("Y"))
+
+        s10 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=10)
+        self.assertEqual(s10.activation_of("X"), 1.0)
+        self.assertAlmostEqual(s10.activation_of("Y"), 0.7934451712, places=10)
+
+        s11 = cycle_net.evaluate_reactivation(cues={"X": 0.4}, propagation_steps=11)
+        self.assertEqual(s11.activation_of("X"), 1.0)
+        self.assertAlmostEqual(s11.activation_of("Y"), 0.8, places=12)
+
+    def test_hrc_08_associative_gammas_coupling_and_multi_edges(self) -> None:
+        ta = TraceNode(label="A", depth=0.0, depth_scale=1.0, baseline_availability=1.0)
+        tb = TraceNode(label="B", depth=0.0, depth_scale=1.0, baseline_availability=1.0)
+        net = AssociativeNetwork(
+            traces=(ta, tb),
+            weights=(("A", "B", 0.3), ("A", "B", 0.25)),  # additive multi-edge = 0.55
+            manifestation_threshold=0.5,
+            coupling_factor=1.5,
+        )
+        state = net.evaluate_reactivation(
+            cues={"A": 0.2},
+            voluntary_retrieval={"A": 0.1},
+            gamma_cue=2.0,
+            gamma_vol=0.5,
+            propagation_steps=1,
+        )
+        # ext_A = 0.45 -> a_A(0) = 1.5 * 0.45 = 0.675 -> a_B(1) = 1.5 * 0.55 * 0.675 = 0.556875
+        self.assertAlmostEqual(state.activation_of("A"), 0.675, places=12)
+        self.assertAlmostEqual(state.activation_of("B"), 0.556875, places=12)
+        self.assertTrue(state.is_manifested("A"))
+        self.assertTrue(state.is_manifested("B"))
+
+        zero_state = net.evaluate_reactivation(
+            cues={"A": 1.0},
+            voluntary_retrieval={"B": 1.0},
+            gamma_cue=0.0,
+            gamma_vol=0.0,
+            propagation_steps=2,
+        )
+        self.assertEqual(zero_state.activation_of("A"), 0.0)
+        self.assertEqual(zero_state.activation_of("B"), 0.0)
+
+    def test_hrc_09_associative_directionality_asymmetry(self) -> None:
+        ta = TraceNode(label="A", depth=0.0, depth_scale=1.0)
+        tb = TraceNode(label="B", depth=0.0, depth_scale=1.0)
+        net = AssociativeNetwork(
+            traces=(ta, tb),
+            weights=(("A", "B", 0.9),),
+            manifestation_threshold=0.5,
+        )
+        reverse_probe = net.evaluate_reactivation(cues={"B": 1.0}, propagation_steps=3)
+        self.assertEqual(reverse_probe.activation_of("B"), 1.0)
+        self.assertEqual(reverse_probe.activation_of("A"), 0.0)
+
+        forward_probe = net.evaluate_reactivation(cues={"A": 1.0}, propagation_steps=1)
+        self.assertEqual(forward_probe.activation_of("A"), 1.0)
+        self.assertAlmostEqual(forward_probe.activation_of("B"), 0.9, places=12)
+
+    def test_hrc_10_associative_threshold_boundary_equality(self) -> None:
+        node = TraceNode(label="T", depth=0.0, depth_scale=1.0)
+        net = AssociativeNetwork(traces=(node,), weights=(), manifestation_threshold=0.5)
+
+        exact_hit = net.evaluate_reactivation(cues={"T": 0.5}, propagation_steps=0)
+        self.assertEqual(exact_hit.activation_of("T"), 0.5)
+        self.assertTrue(exact_hit.is_manifested("T"))
+
+        just_below = net.evaluate_reactivation(cues={"T": 0.499999}, propagation_steps=0)
+        self.assertFalse(just_below.is_manifested("T"))
+
+        with self.assertRaises(ValueError):
+            ActivationState(activations={"T": 0.5}, manifestations={"T": False}, threshold=0.5)
+        with self.assertRaises(TypeError):
+            ActivationState(activations={"T": 0.5}, manifestations={"T": 1}, threshold=0.5)  # type: ignore[dict-item]
+        with self.assertRaises(ValueError):
+            ActivationState(activations={"T": 0.5}, manifestations={"U": True}, threshold=0.5)
+        with self.assertRaises(ValueError):
+            ActivationState(activations={"T": 0.5}, manifestations={"T": True}, threshold=0.0)
+        with self.assertRaises(KeyError):
+            exact_hit.activation_of("MISSING")
+        with self.assertRaises(KeyError):
+            exact_hit.is_manifested("MISSING")
+
+    def test_hrc_11_holonymic_graph_validation_errors(self) -> None:
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=(), edges=())
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("   ",), edges=())
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("A", "A"), edges=())
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("A", " A "), edges=())
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("A", "B"), edges=(("A", "Z"),))
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("A", "B"), edges=(["A", "B"],))  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=(1,), edges=())  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            HolonymicGraph(nodes="AB", edges=())  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            HolonymicGraph(nodes=("A", "B"), edges=(("A", 2),))  # type: ignore[arg-type]
+
+        g1 = HolonymicGraph(nodes=("B", "A"), edges=(("B", "A"),))
+        g2 = HolonymicGraph(nodes=("A", "B"), edges=(("B", "A"),))
+        g_rev = HolonymicGraph(nodes=("A", "B"), edges=(("A", "B"),))
+        self.assertEqual(g1.signature(), g2.signature())
+        self.assertNotEqual(g1.signature(), g_rev.signature())
+
+    def test_hrc_12_decode_holonymic_code_error_cases(self) -> None:
+        invalid_codes = (
+            "",
+            "   ",
+            123,
+            "not!valid@base64",
+            base64.urlsafe_b64encode(b"\xff\xfe").decode("ascii"),
+            base64.urlsafe_b64encode(b"{bad json").decode("ascii"),
+            self._encode_json_payload({"nodes": ["A"]}),
+            self._encode_json_payload({"nodes": ["A"], "edges": [], "extra": 1}),
+            self._encode_json_payload({"nodes": "A", "edges": []}),
+            self._encode_json_payload({"nodes": [1], "edges": []}),
+            self._encode_json_payload({"nodes": ["A"], "edges": [["A"]]}),
+            self._encode_json_payload({"nodes": ["A"], "edges": [["A", "B"]]}),
+        )
+        for bad in invalid_codes:
+            with self.assertRaises(ValueError):
+                decode_holonymic_code(bad)  # type: ignore[arg-type]
+
+        unicode_graph = HolonymicGraph(
+            nodes=("père", "cheminée", "père Noël"),
+            edges=(("père", "père Noël"), ("cheminée", "père Noël")),
+        )
+        decoded = decode_holonymic_code(encode_holonymic_code(unicode_graph))
+        self.assertEqual(decoded.signature(), unicode_graph.signature())
+
+    def test_hrc_13_piecewise_log_gradient_and_radial_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(())
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.5, 1.0),))
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.0, 1.0), (0.0, 2.0)))
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.0, 1.0), (2.0, 1.0), (1.0, 1.0)))
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.0, math.inf),))
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.0, math.nan),))
+        with self.assertRaises(ValueError):
+            PiecewiseLogGradient(((0.0,),))  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            PiecewiseLogGradient("0,1")  # type: ignore[arg-type]
+
+        with self.assertRaises(ValueError):
+            RadialDomain(2.0, 1.0)
+        with self.assertRaises(ValueError):
+            RadialDomain(-0.1, 1.0)
+        with self.assertRaises(TypeError):
+            radial_overlap_length(RadialDomain(0.0, 1.0), "bad")  # type: ignore[arg-type]
+
+        left = RadialDomain(0.0, 1.0)
+        right = RadialDomain(1.0, 2.0)
+        self.assertEqual(radial_overlap_length(left, right), 0.0)
+        self.assertEqual(radial_overlap_fraction(left, right), 0.0)
+        self.assertEqual(radial_overlap_fraction(RadialDomain(0.5, 1.5), RadialDomain(0.5, 1.5)), 1.0)
+
+    def test_hrc_14_numeric_guards_and_associative_error_paths(self) -> None:
+        with self.assertRaises(TypeError):
+            require_finite("1.5", "x")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            require_finite(b"1.5", "x")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            require_finite(True, "x")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            require_finite(math.nan, "x")
+        with self.assertRaises(ValueError):
+            require_probability(-0.01, "p")
+        with self.assertRaises(ValueError):
+            require_probability(1.01, "p")
+
+        with self.assertRaises(TypeError):
+            encode_holonymic_code("not_a_graph")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            contract_graph("not_a_graph", 1.0, 0.5)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            telemetry_resolution(1.0, 1.0, "bad")  # type: ignore[arg-type]
+
+        t_a = TraceNode("A", 0.0, 1.0)
+        with self.assertRaises(ValueError):
+            TraceNode("A", 0.0, 0.0)
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(), weights=())
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(t_a, TraceNode("A", 0.1, 1.0)), weights=())
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(t_a,), weights=(("A", "MISSING", 0.5),))
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(t_a,), weights=(("A", "A", 1.1),))
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(t_a,), weights=(), manifestation_threshold=0.0)
+        with self.assertRaises(ValueError):
+            AssociativeNetwork(traces=(t_a,), weights=(), coupling_factor=0.0)
+
+        net = AssociativeNetwork(traces=(t_a,), weights=())
+        with self.assertRaises(KeyError):
+            net.evaluate_reactivation(cues={"UNKNOWN": 0.5})
+        with self.assertRaises(KeyError):
+            net.evaluate_reactivation(voluntary_retrieval={"UNKNOWN": 0.5})
+        with self.assertRaises(ValueError):
+            net.evaluate_reactivation(cues={"A": 1.5})
+        with self.assertRaises(TypeError):
+            net.evaluate_reactivation(cues="bad")  # type: ignore[arg-type]
+
+        net_overflow = AssociativeNetwork(
+            traces=(t_a,),
+            weights=(),
+            manifestation_threshold=0.5,
+            coupling_factor=1e308,
+        )
+        with self.assertRaises(OverflowError):
+            net_overflow.evaluate_reactivation(cues={"A": 1.0}, gamma_cue=10.0, propagation_steps=0)
+
+    def test_hrc_15_contextual_convergence_synthetic_scenario(self) -> None:
+        t_pere = TraceNode(label="père", depth=0.0, depth_scale=1.0)
+        t_cheminee = TraceNode(label="cheminée", depth=0.0, depth_scale=1.0)
+        t_date = TraceNode(label="25 décembre", depth=0.0, depth_scale=1.0)
+        t_noel = TraceNode(label="père Noël", depth=0.2, depth_scale=2.0)  # A = exp(-0.1)
+
+        net = AssociativeNetwork(
+            traces=(t_pere, t_cheminee, t_date, t_noel),
+            weights=(
+                ("père", "père Noël", 0.3),
+                ("cheminée", "père Noël", 0.3),
+                ("25 décembre", "père Noël", 0.3),
+            ),
+            manifestation_threshold=0.5,
+            coupling_factor=1.0,
+        )
+        a_avail = math.exp(-0.1)
+
+        one_cue = net.evaluate_reactivation(cues={"père": 0.9}, propagation_steps=1)
+        self.assertAlmostEqual(one_cue.activation_of("père Noël"), a_avail * 0.27, places=12)
+        self.assertFalse(one_cue.is_manifested("père Noël"))
+
+        two_cues = net.evaluate_reactivation(cues={"père": 0.9, "cheminée": 0.9}, propagation_steps=1)
+        self.assertAlmostEqual(two_cues.activation_of("père Noël"), a_avail * 0.54, places=12)
+        self.assertFalse(two_cues.is_manifested("père Noël"))
+
+        three_cues = net.evaluate_reactivation(
+            cues={"père": 0.9, "cheminée": 0.9, "25 décembre": 0.9},
+            propagation_steps=1,
+        )
+        self.assertAlmostEqual(three_cues.activation_of("père Noël"), a_avail * 0.81, places=12)
+        self.assertTrue(three_cues.is_manifested("père Noël"))
+
+    def test_hrc_16_full_audit_pipeline_smoke_and_contract(self) -> None:
+        results = execute_full_biofield_audit()
+        expected_keys = {
+            "propagation_mode",
+            "graph_signature_preserved",
+            "contraction_factor",
+            "final_telemetry_resolution",
+            "final_available_energy",
+            "energy_limit_m",
+            "energy_limit_sampled_m",
+            "energy_limit_interpolated_m",
+            "radial_overlap_length_m",
+            "radial_overlap_fraction",
+            "formation_energy",
+            "reactivation_energy_n0",
+            "reactivation_energy_n20",
+            "assoc_cue_activation",
+            "assoc_hidden_activation",
+            "assoc_hidden_manifested",
+        }
+        self.assertEqual(set(results.keys()), expected_keys)
+        self.assertEqual(results["propagation_mode"], "synchronous_sustained_forcing")
+        self.assertIs(results["graph_signature_preserved"], True)
+        self.assertGreater(results["contraction_factor"], 0.0)
+        self.assertLess(results["contraction_factor"], 1.0)
+        self.assertGreater(results["final_available_energy"], 0.0)
+        self.assertLess(results["final_available_energy"], 20.0)
+        self.assertIsNone(results["energy_limit_m"])
+        self.assertIsNone(results["energy_limit_sampled_m"])
+        self.assertIsNone(results["energy_limit_interpolated_m"])
+        self.assertAlmostEqual(results["radial_overlap_length_m"], 0.25, places=12)
+        self.assertAlmostEqual(results["radial_overlap_fraction"], 0.25 / 1.4, places=12)
+        self.assertLess(results["reactivation_energy_n20"], results["reactivation_energy_n0"])
+        self.assertIs(results["assoc_hidden_manifested"], True)
+
+
+# ---------------------------------------------------------------------------
 # Main Entry Point
 # ---------------------------------------------------------------------------
 
@@ -1596,10 +2058,11 @@ def main() -> None:
     for key, value in results.items():
         print(f"{key}: {value}")
 
-    print("\nRunning Verification Suite (HCT-01..20 + HAR-01..10)...")
+    print("\nRunning Verification Suite (HCT-01..20 + HAR-01..10 + HRC-01..16)...")
     suite = unittest.TestSuite()
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(TestHolonymicContractionAudit))
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(TestHolonymicAssociativeReactivation))
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(TestHolonymicRobustnessAndCoverage))
 
     runner = unittest.TextTestRunner(verbosity=2)
     outcome = runner.run(suite)
