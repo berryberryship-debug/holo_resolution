@@ -221,6 +221,11 @@ def _reduce_boundary_matrix(
 
     Each column is represented by the row indices whose coefficients are 1.
     Addition of columns is symmetric difference.
+
+    A simplex creates a persistent homology class if and only if its own
+    reduced boundary is empty. A simplex whose reduced boundary is non-empty
+    is a killer of an existing class, not a birth, and must never be
+    reported as an essential interval even when it is not itself paired.
     """
     simplex_to_index = {
         simplex: index
@@ -271,15 +276,20 @@ def _reduce_boundary_matrix(
     for index, (_, dimension, birth_scale) in enumerate(simplices):
         if dimension not in (0, 1):
             continue
-        if index not in paired_birth_indices:
-            intervals.append(
-                PersistenceInterval(
-                    dimension=dimension,
-                    birth=float(birth_scale),
-                    death=float("inf"),
-                    essential=True,
-                )
+        if reduced_columns[index]:
+            # Non-empty reduced boundary: this simplex is a killer of a
+            # lower-dimensional class, not a birth of a new one.
+            continue
+        if index in paired_birth_indices:
+            continue
+        intervals.append(
+            PersistenceInterval(
+                dimension=dimension,
+                birth=float(birth_scale),
+                death=float("inf"),
+                essential=True,
             )
+        )
 
     intervals_h0 = sorted(
         (item for item in intervals if item.dimension == 0),
