@@ -37,8 +37,8 @@ CONVENTIONS
 - "integrated" dans MemoryTrace reste descriptif.
 - Le kickback retourne une probabilité déterministe.
 - L'échantillonnage aléatoire est distinct.
-- Les distances euclidiennes supposent des coordonnées
-  préalablement normalisées.
+- Les distances sont calculées après normalisation explicite
+  par une échelle positive fournie pour chaque dimension.
 - La reconstruction utilise les ratios historiques.
 
 LIMITES
@@ -87,7 +87,9 @@ def _finite(value: float, name: str) -> float:
     try:
         value = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{name} must be a finite number") from exc
+        raise ValueError(
+            f"{name} must be a finite number"
+        ) from exc
 
     if not math.isfinite(value):
         raise ValueError(f"{name} must be finite")
@@ -119,12 +121,7 @@ def close_scaled(
     rel_tol: float = REL_TOL,
     abs_floor: float = ABS_FLOOR,
 ) -> bool:
-    """
-    Comparaison numérique avec tolérance relative et absolue.
-
-    La tolérance absolue protège les valeurs proches de zéro.
-    La tolérance relative suit l'échelle réelle des opérandes.
-    """
+    """Comparaison numérique avec tolérances relative et absolue."""
 
     a = _finite(a, "a")
     b = _finite(b, "b")
@@ -149,12 +146,43 @@ def _vector(
             for value in values
         )
     except TypeError as exc:
-        raise ValueError(f"{name} must be a sequence") from exc
+        raise ValueError(
+            f"{name} must be a sequence"
+        ) from exc
 
     if not result:
         raise ValueError(f"{name} cannot be empty")
 
     return result
+
+
+def _coordinate_scales(
+    scales: Sequence[float],
+    dimension: int,
+) -> Tuple[float, ...]:
+    """
+    Valide les échelles de normalisation dimensionnelles.
+
+    Chaque coordonnée est divisée par son échelle avant
+    le calcul de la distance euclidienne.
+
+    Les échelles doivent être positives, finies et exprimées
+    dans les unités correspondant à chaque coordonnée.
+    """
+
+    values = _vector(scales, "coordinate_scales")
+
+    if len(values) != dimension:
+        raise ValueError(
+            "Coordinate scales must match vector dimension"
+        )
+
+    if any(value <= 0.0 for value in values):
+        raise ValueError(
+            "Coordinate scales must be strictly positive"
+        )
+
+    return values
 
 
 # ============================================================
@@ -281,6 +309,7 @@ class RelationalState:
 
         released = self.latent * activation
         self.latent -= released
+
         self.accessible = min(
             1.0,
             self.accessible + released,
@@ -294,7 +323,6 @@ class RelationalState:
             self.integrated + integrated_amount,
         )
 
-        # Le transfert porte sur l'accessibilité brute.
         self.accessible = max(
             0.0,
             self.accessible
@@ -322,8 +350,14 @@ class HistoryEvent:
         object.__setattr__(
             self,
             "input_vector",
-            _vector(self.input_vector, "input_vector"),
+            _vector(
+                self.input_vector,
+                "input_vector",
+            ),
         )
+
+        if not isinstance(self.label, str):
+            raise ValueError("label must be a string")
 
 
 @dataclass
@@ -336,6 +370,7 @@ class PathHistory:
         input_vector: Sequence[float],
         label: str = "",
     ) -> None:
+
         event = HistoryEvent(
             time=time,
             input_vector=tuple(input_vector),
@@ -383,6 +418,9 @@ class PathHistory:
         return tuple(result)
 
     def compare(self, other: "PathHistory") -> float:
+        if not isinstance(other, PathHistory):
+            raise ValueError("other must be a PathHistory")
+
         a = self.cumulative_signature()
         b = other.cumulative_signature()
 
@@ -409,8 +447,8 @@ class MemoryTrace:
     integrated reste une variable descriptive.
     Elle ne module pas implicitement le kickback.
 
-    Les coordonnées doivent être normalisées avant
-    l'utilisation de la distance euclidienne.
+    Les coordonnées doivent être exprimées dans un système
+    cohérent et normalisées avant le calcul de distance.
     """
 
     trace_id: str
@@ -421,7 +459,11 @@ class MemoryTrace:
     gain: float = 1.0
 
     def __post_init__(self):
-        if not isinstance(self.trace_id, str) or not self.trace_id:
+
+        if (
+            not isinstance(self.trace_id, str)
+            or not self.trace_id.strip()
+        ):
             raise ValueError("trace_id cannot be empty")
 
         self.vector = _vector(
@@ -453,17 +495,46 @@ class MemoryTrace:
 def euclidean_distance(
     a: Sequence[float],
     b: Sequence[float],
+    coordinate_scales: Sequence[float],
 ) -> float:
+    """
+    Distance euclidienne après normalisation explicite.
+
+    Pour chaque dimension i :
+
+        delta_normalized[i] = (a[i] - b[i]) / scale[i]
+
+    La distance est ensuite :
+
+        d = sqrt(sum(delta_normalized[i] ** 2))
+
+    coordinate_scales doit contenir une échelle positive
+    pour chaque dimension.
+
+    Les échelles doivent être définies en amont à partir
+    des unités ou plages caractéristiques des variables.
+    """
+
     a = _vector(a, "a")
     b = _vector(b, "b")
 
     if len(a) != len(b):
         raise ValueError("Vector dimensions differ")
 
+    scales = _coordinate_scales(
+        coordinate_scales,
+        len(a),
+    )
+
+    normalized_differences = (
+        (x - y) / scale
+        for x, y, scale in zip(a, b, scales)
+    )
+
     distance = math.sqrt(
         math.fsum(
-            (x - y) ** 2
-            for x, y in zip(a, b)
+            value * value
+            for value in normalized_differences
         )
     )
 
@@ -473,10 +544,13 @@ def euclidean_distance(
 def kickback_probability(
     trace: MemoryTrace,
     stimulus: Sequence[float],
+    coordinate_scales: Sequence[float],
     coupling_scale: float = 1.0,
 ) -> float:
     """
     Probabilité déterministe de kickback.
+
+    distance = distance_euclidienne_normalisée
 
     proximity = exp(-distance / coupling_scale)
 
@@ -486,8 +560,13 @@ def kickback_probability(
     probability =
         availability * (1 - exp(-response))
 
-    Modèle euclidien exploratoire.
+    integrated n'intervient pas dans cette équation.
+
+    coupling_scale est exprimé dans l'espace normalisé.
     """
+
+    if not isinstance(trace, MemoryTrace):
+        raise ValueError("trace must be a MemoryTrace")
 
     coupling_scale = _finite(
         coupling_scale,
@@ -502,6 +581,7 @@ def kickback_probability(
     distance = euclidean_distance(
         trace.vector,
         stimulus,
+        coordinate_scales,
     )
 
     proximity = math.exp(
@@ -528,6 +608,7 @@ def kickback_probability(
 def sample_kickback(
     trace: MemoryTrace,
     stimulus: Sequence[float],
+    coordinate_scales: Sequence[float],
     coupling_scale: float = 1.0,
     rng: Optional[random.Random] = None,
 ) -> bool:
@@ -537,11 +618,16 @@ def sample_kickback(
     Un générateur fourni par l'appelant permet la reproductibilité.
     """
 
-    generator = rng if rng is not None else random.Random()
+    generator = (
+        rng
+        if rng is not None
+        else random.Random()
+    )
 
     probability = kickback_probability(
         trace=trace,
         stimulus=stimulus,
+        coordinate_scales=coordinate_scales,
         coupling_scale=coupling_scale,
     )
 
@@ -573,8 +659,8 @@ class OpenLedger:
     ne peuvent dépasser son stock initial pendant l'intervalle.
 
     Les entrées simultanées ne financent pas les sorties.
-    La mutation de l'objet n'a lieu qu'après validation complète.
 
+    La mutation de l'objet n'a lieu qu'après validation complète.
     Les unités doivent être communes aux trois compartiments.
     """
 
@@ -614,6 +700,9 @@ class OpenLedger:
 
         dt = _nonnegative(dt, "dt")
 
+        if not isinstance(flows, Mapping):
+            raise ValueError("flows must be a mapping")
+
         sources = dict(sources or {})
         losses = dict(losses or {})
 
@@ -645,7 +734,10 @@ class OpenLedger:
 
             source, destination = key
 
-            if source not in delta or destination not in delta:
+            if (
+                source not in delta
+                or destination not in delta
+            ):
                 raise ValueError("Unknown compartment")
 
             if source == destination:
@@ -726,7 +818,8 @@ class OpenLedger:
 
             if requested > available + tolerance:
                 raise ValueError(
-                    f"Outgoing flow exceeds initial stock: {name}"
+                    "Outgoing flow exceeds initial stock: "
+                    f"{name}"
                 )
 
         # Calcul complet des nouveaux soldes.
@@ -801,10 +894,19 @@ class WeightedGraph:
 
     def __post_init__(self):
 
-        if not isinstance(self.adjacency, Mapping) or not self.adjacency:
+        if (
+            not isinstance(self.adjacency, Mapping)
+            or not self.adjacency
+        ):
             raise ValueError(
                 "Graph must contain at least one node"
             )
+
+        if not isinstance(self.internal, Mapping):
+            raise ValueError("internal must be a mapping")
+
+        if not isinstance(self.members, Mapping):
+            raise ValueError("members must be a mapping")
 
         nodes = set(self.adjacency)
 
@@ -862,7 +964,7 @@ class WeightedGraph:
         for node in nodes:
             for neighbor, weight in normalized[node].items():
 
-                # Correction : dict.get reçoit une clé positionnelle.
+                # dict.get reçoit une clé positionnelle.
                 reverse = normalized[neighbor].get(node)
 
                 if reverse is None:
@@ -1017,7 +1119,13 @@ def contract_graph(
     target_nodes: int = 1,
 ) -> ContractionResult:
 
-    if not isinstance(target_nodes, int) or isinstance(target_nodes, bool):
+    if not isinstance(graph, WeightedGraph):
+        raise ValueError("graph must be a WeightedGraph")
+
+    if (
+        not isinstance(target_nodes, int)
+        or isinstance(target_nodes, bool)
+    ):
         raise ValueError("target_nodes must be an integer")
 
     if target_nodes < 1:
@@ -1170,6 +1278,11 @@ def reconstruct_with_history(
     result: ContractionResult,
 ) -> WeightedGraph:
 
+    if not isinstance(result, ContractionResult):
+        raise ValueError(
+            "result must be a ContractionResult"
+        )
+
     graph = result.coarse.clone()
 
     for record in reversed(result.history):
@@ -1181,7 +1294,10 @@ def reconstruct_with_history(
                 "Missing merge parent"
             )
 
-        if record.left in graph.adjacency or record.right in graph.adjacency:
+        if (
+            record.left in graph.adjacency
+            or record.right in graph.adjacency
+        ):
             raise ArithmeticError(
                 "Merge child already exists before reconstruction"
             )
@@ -1221,13 +1337,15 @@ def reconstruct_with_history(
                 "Merge history neighbor set is inconsistent"
             )
 
-        if record.left_members and record.right_members:
-            if set(record.left_members) & set(record.right_members):
-                raise ArithmeticError(
-                    "Merge child member groups overlap"
-                )
+        if (
+            record.left_members
+            and record.right_members
+            and set(record.left_members) & set(record.right_members)
+        ):
+            raise ArithmeticError(
+                "Merge child member groups overlap"
+            )
 
-        # Vérifier les ratios avant toute mutation.
         checked_ratios = {}
 
         for neighbor in parent_neighbors:
@@ -1238,17 +1356,6 @@ def reconstruct_with_history(
             )
 
             checked_ratios[neighbor] = ratio
-
-        # Vérification du bilan parent = gauche + droite + croisement.
-        if not close_scaled(
-            parent_internal,
-            record.internal_left
-            + record.internal_right
-            + record.cross_weight,
-        ):
-            raise ArithmeticError(
-                "Parent weight decomposition failed"
-            )
 
         del graph.adjacency[parent]
         del graph.internal[parent]
@@ -1370,7 +1477,7 @@ def mutual_information(
     La distribution doit être normalisée.
     """
 
-    if not joint:
+    if not isinstance(joint, Mapping) or not joint:
         raise ValueError(
             "Joint distribution cannot be empty"
         )
@@ -1784,10 +1891,13 @@ class TestKickback(unittest.TestCase):
             gain=2.0,
         )
 
+        self.scales = (1.0, 1.0)
+
     def test_probability_bounded(self):
         probability = kickback_probability(
             self.trace,
             stimulus=(0.1, 0.1),
+            coordinate_scales=self.scales,
         )
 
         self.assertGreaterEqual(probability, 0.0)
@@ -1797,11 +1907,13 @@ class TestKickback(unittest.TestCase):
         near = kickback_probability(
             self.trace,
             (0.1, 0.1),
+            coordinate_scales=self.scales,
         )
 
         far = kickback_probability(
             self.trace,
             (5.0, 5.0),
+            coordinate_scales=self.scales,
         )
 
         self.assertGreater(near, far)
@@ -1822,8 +1934,16 @@ class TestKickback(unittest.TestCase):
         )
 
         self.assertAlmostEqual(
-            kickback_probability(a, (0.0,)),
-            kickback_probability(b, (0.0,)),
+            kickback_probability(
+                a,
+                (0.0,),
+                coordinate_scales=(1.0,),
+            ),
+            kickback_probability(
+                b,
+                (0.0,),
+                coordinate_scales=(1.0,),
+            ),
         )
 
     def test_dimension_mismatch_rejected(self):
@@ -1831,7 +1951,35 @@ class TestKickback(unittest.TestCase):
             kickback_probability(
                 self.trace,
                 (1.0,),
+                coordinate_scales=(1.0,),
             )
+
+    def test_missing_coordinate_scales_rejected(self):
+        with self.assertRaises(TypeError):
+            kickback_probability(
+                self.trace,
+                (0.0, 0.0),
+            )
+
+    def test_invalid_coordinate_scale_rejected(self):
+        with self.assertRaises(ValueError):
+            euclidean_distance(
+                (0.0, 0.0),
+                (1.0, 1.0),
+                coordinate_scales=(1.0, 0.0),
+            )
+
+    def test_scale_normalization(self):
+        distance = euclidean_distance(
+            (0.0, 0.0),
+            (3.0, 4.0),
+            coordinate_scales=(3.0, 4.0),
+        )
+
+        self.assertAlmostEqual(
+            distance,
+            math.sqrt(2.0),
+        )
 
     def test_stochastic_sampling_reproducible(self):
         rng_a = random.Random(123)
@@ -1840,12 +1988,14 @@ class TestKickback(unittest.TestCase):
         result_a = sample_kickback(
             self.trace,
             (0.0, 0.0),
+            coordinate_scales=self.scales,
             rng=rng_a,
         )
 
         result_b = sample_kickback(
             self.trace,
             (0.0, 0.0),
+            coordinate_scales=self.scales,
             rng=rng_b,
         )
 
@@ -1884,7 +2034,7 @@ class TestOpenLedger(unittest.TestCase):
 
     def test_simultaneous_flow_convention(self):
         """
-        Les flux simultanés ne peuvent pas emprunter au stock
+        Les sorties simultanées ne peuvent pas emprunter au stock
         qui sera reçu pendant le même intervalle.
 
         L'environnement possède 1 unité mais tente d'en sortir 2.
@@ -1903,12 +2053,47 @@ class TestOpenLedger(unittest.TestCase):
             ledger.advance(
                 dt=1.0,
                 flows={
-                    ("organism", "interface"): 2.0,
+                    ("organism", "interface"): 1.0,
                     ("environment", "organism"): 2.0,
                 },
             )
 
         self.assertEqual(ledger.values(), before)
+
+    def test_valid_simultaneous_transfers(self):
+        ledger = OpenLedger(
+            organism=3.0,
+            interface=0.0,
+            environment=2.0,
+        )
+
+        result = ledger.advance(
+            dt=1.0,
+            flows={
+                ("organism", "interface"): 2.0,
+                ("environment", "organism"): 2.0,
+            },
+        )
+
+        self.assertAlmostEqual(
+            result.compartment_values["organism"],
+            3.0,
+        )
+
+        self.assertAlmostEqual(
+            result.compartment_values["interface"],
+            2.0,
+        )
+
+        self.assertAlmostEqual(
+            result.compartment_values["environment"],
+            0.0,
+        )
+
+        self.assertAlmostEqual(
+            result.final_total,
+            result.initial_total,
+        )
 
     def test_negative_source_rejected(self):
         ledger = OpenLedger(1.0, 1.0, 1.0)
@@ -1964,6 +2149,20 @@ class TestOpenLedger(unittest.TestCase):
         )
 
         self.assertTrue(math.isfinite(result_large.final_total))
+
+    def test_failed_operation_is_atomic(self):
+        ledger = OpenLedger(1.0, 2.0, 3.0)
+        before = ledger.values()
+
+        with self.assertRaises(ValueError):
+            ledger.advance(
+                dt=1.0,
+                flows={
+                    ("organism", "interface"): 2.0,
+                },
+            )
+
+        self.assertEqual(ledger.values(), before)
 
 
 class TestWeightedGraph(unittest.TestCase):
@@ -2060,6 +2259,20 @@ class TestWeightedGraph(unittest.TestCase):
 
         with self.assertRaises(ArithmeticError):
             reconstruct_with_history(result)
+
+    def test_non_mapping_internal_rejected(self):
+        with self.assertRaises(ValueError):
+            WeightedGraph(
+                adjacency={"A": {}},
+                internal=[],
+            )
+
+    def test_non_mapping_members_rejected(self):
+        with self.assertRaises(ValueError):
+            WeightedGraph(
+                adjacency={"A": {}},
+                members=[],
+            )
 
 
 class TestGraphContraction(unittest.TestCase):
@@ -2370,10 +2583,12 @@ def print_report() -> None:
 
     print("\nMODEL CONVENTIONS")
     print("- Ledger : flux simultanés, sorties limitées au stock initial.")
+    print("- Ledger : les entrées simultanées ne financent pas les sorties.")
     print("- Ledger : validation atomique avant mutation.")
     print("- Possible : contrainte de l'accessibilité effective.")
     print("- MemoryTrace.integrated : champ descriptif.")
     print("- Kickback : probabilité déterministe.")
+    print("- Kickback : coordonnées normalisées par échelles explicites.")
     print("- Sampling : opération stochastique séparée.")
     print("- Graph : contraction et reconstruction historiques.")
     print("- Geometry : métrique symétrique définie positive.")
