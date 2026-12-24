@@ -1261,11 +1261,11 @@ def reconstruct_with_history(
 
         parent_internal = graph.internal[parent]
 
-        expected_parent_internal = (
-            record.internal_left
-            + record.internal_right
-            + record.cross_weight
-        )
+        expected_parent_internal = math.fsum((
+            record.internal_left,
+            record.internal_right,
+            record.cross_weight,
+        ))
 
         if not close_scaled(
             parent_internal,
@@ -1309,6 +1309,11 @@ def reconstruct_with_history(
             )
 
             checked_ratios[neighbor] = ratio
+
+        # Retrait du parent chez tous ses voisins.
+        # Évite de conserver des arêtes obsolètes.
+        for neighbor in parent_neighbors:
+            graph.adjacency[neighbor].pop(parent, None)
 
         del graph.adjacency[parent]
         del graph.internal[parent]
