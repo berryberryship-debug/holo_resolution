@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -709,139 +708,93 @@ class OpenLedger:
         initial_values = self.values()
         initial_total = self.total
 
-        delta = {
-            name: 0.0
-            for name in COMPARTMENTS
-        }
+        incoming = {name: [] for name in COMPARTMENTS}
+        outgoing_parts = {name: [] for name in COMPARTMENTS}
+        external_net_parts = []
 
-        outgoing = {
-            name: 0.0
-            for name in COMPARTMENTS
-        }
-
-        external_net = 0.0
-
-        # Validation et agrégation des flux internes.
         for key, raw_rate in flows.items():
 
-            if (
-                not isinstance(key, tuple)
-                or len(key) != 2
-            ):
+            if not isinstance(key, tuple) or len(key) != 2:
                 raise ValueError(
                     "Flow keys must be (source, destination) pairs"
                 )
 
             source, destination = key
 
-            if (
-                source not in delta
-                or destination not in delta
-            ):
+            if source not in initial_values or destination not in initial_values:
                 raise ValueError("Unknown compartment")
 
             if source == destination:
-                raise ValueError(
-                    "Self-transfer is not permitted"
-                )
+                raise ValueError("Self-transfer is not permitted")
 
-            rate = _nonnegative(
-                raw_rate,
-                "flow rate",
-            )
+            rate = _nonnegative(raw_rate, "flow rate")
+            amount = _finite(rate * dt, "flow amount")
 
-            amount = _finite(
-                rate * dt,
-                "flow amount",
-            )
+            outgoing_parts[source].append(amount)
+            incoming[destination].append(amount)
 
-            outgoing[source] += amount
-            delta[source] -= amount
-            delta[destination] += amount
-
-        # Sources externes.
         for name, raw_rate in sources.items():
 
-            if name not in delta:
-                raise ValueError(
-                    "Unknown source compartment"
-                )
+            if name not in initial_values:
+                raise ValueError("Unknown source compartment")
 
-            rate = _nonnegative(
-                raw_rate,
-                "source rate",
-            )
+            rate = _nonnegative(raw_rate, "source rate")
+            amount = _finite(rate * dt, "source amount")
 
-            amount = _finite(
-                rate * dt,
-                "source amount",
-            )
+            incoming[name].append(amount)
+            external_net_parts.append(amount)
 
-            delta[name] += amount
-            external_net += amount
-
-        # Pertes externes.
         for name, raw_rate in losses.items():
 
-            if name not in delta:
-                raise ValueError(
-                    "Unknown loss compartment"
-                )
+            if name not in initial_values:
+                raise ValueError("Unknown loss compartment")
 
-            rate = _nonnegative(
-                raw_rate,
-                "loss rate",
-            )
+            rate = _nonnegative(raw_rate, "loss rate")
+            amount = _finite(rate * dt, "loss amount")
 
-            amount = _finite(
-                rate * dt,
-                "loss amount",
-            )
+            outgoing_parts[name].append(amount)
+            external_net_parts.append(-amount)
 
-            outgoing[name] += amount
-            delta[name] -= amount
-            external_net -= amount
+        outgoing = {
+            name: math.fsum(outgoing_parts[name])
+            for name in COMPARTMENTS
+        }
 
-        # Validation des stocks avant toute mutation.
+        # Les sorties sont limitées au stock initial.
+        # Les entrées simultanées ne financent jamais les sorties.
         for name in COMPARTMENTS:
 
-            available = initial_values[name]
-            requested = outgoing[name]
-
-            tolerance = max(
-                ABS_FLOOR,
-                REL_TOL * max(
-                    abs(available),
-                    abs(requested),
-                ),
-            )
-
-            if requested > available + tolerance:
+            if outgoing[name] > initial_values[name]:
                 raise ValueError(
                     "Outgoing flow exceeds initial stock: "
                     f"{name}"
                 )
 
-        # Calcul complet des nouveaux soldes.
+        # Calcul des nouveaux soldes sans mutation intermédiaire.
         updated = {}
 
         for name in COMPARTMENTS:
 
-            value = initial_values[name] + delta[name]
+            value = math.fsum((
+                initial_values[name],
+                math.fsum(incoming[name]),
+                -outgoing[name],
+            ))
 
             if not math.isfinite(value):
                 raise ArithmeticError(
                     f"Non-finite final balance: {name}"
                 )
 
-            if value < -ABS_FLOOR:
+            if value < 0.0:
                 raise ArithmeticError(
                     f"Negative final balance: {name}"
                 )
 
-            updated[name] = max(0.0, value)
+            updated[name] = value
 
         final_total = math.fsum(updated.values())
+        external_net = math.fsum(external_net_parts)
         expected_total = initial_total + external_net
         residual = final_total - expected_total
 
@@ -855,7 +808,7 @@ class OpenLedger:
                 "Ledger global balance is not conserved"
             )
 
-        # Mutation atomique après validation.
+        # Mutation atomique après validation complète.
         self.organism = updated["organism"]
         self.interface = updated["interface"]
         self.environment = updated["environment"]
