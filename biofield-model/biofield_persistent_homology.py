@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Dict, Iterable, List, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -67,6 +67,21 @@ class PersistenceInterval:
         if self.essential:
             return float("inf")
         return max(0.0, self.death - self.birth)
+
+    def __str__(self) -> str:
+        death = "infinity*" if self.essential else f"{self.death:.8f}"
+        return (
+            f"birth={self.birth:.8f}, "
+            f"death={death}, "
+            f"lifetime={self.lifetime:.8f}"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"PersistenceInterval(dimension={self.dimension}, "
+            f"birth={self.birth!r}, death={self.death!r}, "
+            f"essential={self.essential!r})"
+        )
 
 
 @dataclass(frozen=True)
@@ -94,6 +109,18 @@ class StratumPersistenceResult:
     def essential_h1_count(self) -> int:
         return sum(item.essential for item in self.intervals_h1)
 
+    def betti_at(self, scale: float) -> Tuple[int, int]:
+        """Return (b0, b1) evaluated at a given filtration scale."""
+        b0 = sum(
+            1 for item in self.intervals_h0
+            if item.birth <= scale < item.death
+        )
+        b1 = sum(
+            1 for item in self.intervals_h1
+            if item.birth <= scale < item.death
+        )
+        return b0, b1
+
 
 def _as_point_cloud(points: np.ndarray, name: str) -> np.ndarray:
     """Validate a finite two-dimensional point-cloud array."""
@@ -119,9 +146,12 @@ def _as_point_cloud(points: np.ndarray, name: str) -> np.ndarray:
     return array
 
 
-def pairwise_euclidean_distances(points: np.ndarray) -> np.ndarray:
+def pairwise_euclidean_distances(
+    points: np.ndarray,
+    name: str = "point cloud",
+) -> np.ndarray:
     """Return the symmetric pairwise Euclidean distance matrix."""
-    cloud = _as_point_cloud(points, "point cloud")
+    cloud = _as_point_cloud(points, name)
     differences = cloud[:, None, :] - cloud[None, :, :]
     squared = np.einsum("ijk,ijk->ij", differences, differences)
     distances = np.sqrt(np.maximum(squared, 0.0))
@@ -227,7 +257,7 @@ def _reduce_boundary_matrix(
             pivot_to_column[pivot] = column_index
             paired_birth_indices.add(pivot)
 
-            birth_simplex, birth_dimension, birth_scale = simplices[pivot]
+            _, birth_dimension, birth_scale = simplices[pivot]
             if birth_dimension in (0, 1):
                 intervals.append(
                     PersistenceInterval(
@@ -238,7 +268,7 @@ def _reduce_boundary_matrix(
                     )
                 )
 
-    for index, (simplex, dimension, birth_scale) in enumerate(simplices):
+    for index, (_, dimension, birth_scale) in enumerate(simplices):
         if dimension not in (0, 1):
             continue
         if index not in paired_birth_indices:
@@ -279,10 +309,11 @@ def persistent_homology_vietoris_rips(
 
     if not np.isfinite(maximum_scale) or maximum_scale <= 0.0:
         raise PersistentHomologyError(
-            "maximum_scale must be a finite positive number."
+            f"{name}: maximum_scale must be a finite positive number; "
+            f"received {maximum_scale!r}."
         )
 
-    distances = pairwise_euclidean_distances(cloud)
+    distances = pairwise_euclidean_distances(cloud, name=name)
     simplices = _build_vietoris_rips_simplices(
         distances,
         float(maximum_scale),
@@ -342,12 +373,7 @@ def synthetic_expanded_regime(
 
 
 def _format_interval(interval: PersistenceInterval) -> str:
-    death = "infinity*" if interval.essential else f"{interval.death:.8f}"
-    return (
-        f"birth={interval.birth:.8f}, "
-        f"death={death}, "
-        f"lifetime={interval.lifetime:.8f}"
-    )
+    return str(interval)
 
 
 def print_result(result: StratumPersistenceResult) -> None:
