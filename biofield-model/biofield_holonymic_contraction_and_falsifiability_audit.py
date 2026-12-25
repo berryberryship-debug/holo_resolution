@@ -2193,4 +2193,18 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         )
         for bad in bad_codes:
             with self.assertRaises(ValueError):
-                decode_holonymic_code(
+                decode_holonymic_code(bad)
+
+        # Rejet explicite des types non-chaîne
+        with self.assertRaises(ValueError):
+            decode_holonymic_code(None)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            decode_holonymic_code(123)  # type: ignore[arg-type]
+
+
+# ============================================================
+# 9. POINT D'ENTRÉE
+# ============================================================
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
