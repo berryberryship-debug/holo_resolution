@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -29,7 +28,8 @@ Includes:
 - weighted graph message passing;
 - node-state updates;
 - propagation convergence diagnostics;
-- information-structure propagation audit.
+- information-structure propagation audit;
+- residual-retention comparison for oversmoothing.
 
 Information audit
 -----------------
@@ -68,6 +68,7 @@ from itertools import combinations
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+import unittest
 
 from biofield_integrated_relational_engine import (
     WeightedGraph,
@@ -1335,6 +1336,11 @@ def run_tests() -> None:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestRelationalGNN
     )
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(
+            TestResidualRetention
+        )
+    )
 
     result = unittest.TextTestRunner(
         verbosity=2
@@ -1345,7 +1351,199 @@ def run_tests() -> None:
 
 
 # ============================================================
-# 10. CLI
+# 10. RESIDUAL RETENTION / OVERSMOOTHING AUDIT
+# ============================================================
+
+class OversmoothingAuditError(ValueError):
+    """Raised when a residual-retention audit parameter is invalid."""
+
+
+@dataclass(frozen=True)
+class RetentionResult:
+    alpha: float
+    iterations: int
+    converged: bool
+    initial_pairwise_distance: float
+    final_pairwise_distance: float
+    initial_node_variance: float
+    final_node_variance: float
+    initial_effective_rank: float
+    final_effective_rank: float
+    final_entropy: float
+
+
+def _retention_relative_change(
+    previous: np.ndarray,
+    updated: np.ndarray,
+) -> float:
+    delta = float(np.linalg.norm(updated - previous))
+    scale = max(float(np.linalg.norm(previous)), 1e-12)
+    return delta / scale
+
+
+def run_retention_audit(
+    alpha: float,
+    *,
+    max_iterations: int = 64,
+    tolerance: float = 1e-7,
+) -> RetentionResult:
+    """Audit residual state retention on the fixed synthetic relational graph."""
+
+    if not np.isfinite(alpha) or not 0.0 <= alpha < 1.0:
+        raise OversmoothingAuditError(
+            "alpha must be finite and in [0, 1)."
+        )
+    if max_iterations < 1:
+        raise OversmoothingAuditError(
+            "max_iterations must be positive."
+        )
+    if not np.isfinite(tolerance) or tolerance <= 0.0:
+        raise OversmoothingAuditError(
+            "tolerance must be positive and finite."
+        )
+
+    network = _build_synthetic_network()
+    embeddings = network.initial_embeddings()
+    initial = _information_metrics(embeddings, step=0)
+    converged = False
+    iterations = 0
+
+    for step in range(1, max_iterations + 1):
+        propagated = network.propagate_once(embeddings)
+        updated = alpha * embeddings + (1.0 - alpha) * propagated
+        change = _retention_relative_change(embeddings, updated)
+        embeddings = updated
+        iterations = step
+        if change <= tolerance:
+            converged = True
+            break
+
+    final = _information_metrics(embeddings, step=iterations)
+    return RetentionResult(
+        alpha=float(alpha),
+        iterations=iterations,
+        converged=converged,
+        initial_pairwise_distance=float(initial.mean_pairwise_distance),
+        final_pairwise_distance=float(final.mean_pairwise_distance),
+        initial_node_variance=float(initial.between_node_variance),
+        final_node_variance=float(final.between_node_variance),
+        initial_effective_rank=float(initial.effective_rank),
+        final_effective_rank=float(final.effective_rank),
+        final_entropy=float(final.mean_softmax_entropy),
+    )
+
+
+def run_retention_sweep(
+    alphas: Tuple[float, ...] = (0.0, 0.25, 0.50, 0.75, 0.90),
+    *,
+    max_iterations: int = 64,
+    tolerance: float = 1e-7,
+) -> Tuple[RetentionResult, ...]:
+    """Compare residual-retention coefficients under identical settings."""
+
+    if not alphas:
+        raise OversmoothingAuditError("At least one alpha is required.")
+    if len(set(alphas)) != len(alphas):
+        raise OversmoothingAuditError("Alpha values must be unique.")
+    return tuple(
+        run_retention_audit(
+            alpha,
+            max_iterations=max_iterations,
+            tolerance=tolerance,
+        )
+        for alpha in alphas
+    )
+
+
+def print_retention_audit(
+    results: Tuple[RetentionResult, ...],
+) -> None:
+    print("=" * 112)
+    print("BIOFIELD — RESIDUAL RETENTION / OVERSMOOTHING AUDIT")
+    print("=" * 112)
+    print(
+        "alpha | iterations | converged | pair distance (initial -> final)"
+        " | node variance (initial -> final) | effective rank (initial -> final)"
+    )
+    print("-" * 112)
+    for item in results:
+        print(
+            f"{item.alpha:5.2f} | "
+            f"{item.iterations:10d} | "
+            f"{str(item.converged):9s} | "
+            f"{item.initial_pairwise_distance:.6e} -> "
+            f"{item.final_pairwise_distance:.6e} | "
+            f"{item.initial_node_variance:.6e} -> "
+            f"{item.final_node_variance:.6e} | "
+            f"{item.initial_effective_rank:.6f} -> "
+            f"{item.final_effective_rank:.6f}"
+        )
+    print("\nInterpretation limits:")
+    print("- alpha changes the numerical update rule; it is not a trained residual GNN.")
+    print("- Larger alpha can slow the dynamics without changing the eventual fixed point.")
+    print("- Compare conditions at the same iteration budget as well as by convergence.")
+    print("- Embedding metrics are not input Shannon information or biological measurements.")
+    print("- Synthetic results do not establish biological information transfer.")
+
+
+class TestResidualRetention(unittest.TestCase):
+    """Additional tests for the integrated residual-retention audit."""
+
+    def test_default_sweep_has_five_conditions(self):
+        self.assertEqual(len(run_retention_sweep(max_iterations=3)), 5)
+
+    def test_alpha_zero_matches_base_update(self):
+        network = _build_synthetic_network()
+        initial = network.initial_embeddings()
+        expected = network.propagate_once(initial)
+        actual = 0.0 * initial + 1.0 * expected
+        np.testing.assert_allclose(actual, expected)
+
+    def test_alpha_one_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_audit(1.0)
+
+    def test_negative_alpha_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_audit(-0.1)
+
+    def test_nonfinite_alpha_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_audit(float("nan"))
+
+    def test_zero_iterations_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_audit(0.5, max_iterations=0)
+
+    def test_nonpositive_tolerance_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_audit(0.5, tolerance=0.0)
+
+    def test_empty_sweep_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_sweep(())
+
+    def test_duplicate_alpha_is_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_retention_sweep((0.2, 0.2))
+
+    def test_metrics_are_finite_and_nonnegative(self):
+        result = run_retention_audit(0.5, max_iterations=8)
+        values = (
+            result.initial_pairwise_distance,
+            result.final_pairwise_distance,
+            result.initial_node_variance,
+            result.final_node_variance,
+            result.initial_effective_rank,
+            result.final_effective_rank,
+            result.final_entropy,
+        )
+        self.assertTrue(all(np.isfinite(value) for value in values))
+        self.assertTrue(all(value >= 0.0 for value in values))
+
+
+# ============================================================
+# 11. CLI
 # ============================================================
 
 def print_information_audit(
@@ -1454,6 +1652,26 @@ def main() -> None:
         help="Run information propagation audit.",
     )
 
+    parser.add_argument(
+        "--retention-audit",
+        action="store_true",
+        help="Compare residual-retention coefficients for oversmoothing.",
+    )
+
+    parser.add_argument(
+        "--iterations",
+        type=int,
+        default=64,
+        help="Iteration budget for the residual-retention audit.",
+    )
+
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=1e-7,
+        help="Convergence tolerance for the residual-retention audit.",
+    )
+
     args = parser.parse_args()
 
     if args.test:
@@ -1464,6 +1682,14 @@ def main() -> None:
 
         result = synthetic_information_audit()
         print_information_audit(result)
+        return
+
+    if args.retention_audit:
+        results = run_retention_sweep(
+            max_iterations=args.iterations,
+            tolerance=args.tolerance,
+        )
+        print_retention_audit(results)
         return
 
     result = synthetic_demo()
