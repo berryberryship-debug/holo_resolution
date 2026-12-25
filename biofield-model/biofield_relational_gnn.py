@@ -12,7 +12,7 @@ Auteur : Xioranne Lessard
 
 Purpose
 -------
-Build an independent message-passing interface connecting:
+Independent message-passing interface connecting:
 
 1. biofield_integrated_relational_engine.py
    - WeightedGraph
@@ -23,37 +23,48 @@ Build an independent message-passing interface connecting:
    - Fisher information metric
    - Fisher-Rao information geometry
 
-The module implements:
-- geometric feature extraction from statistical strata;
-- node feature assembly;
-- weighted neighborhood aggregation;
-- graph message passing;
+Includes:
+- geometric feature extraction;
+- relational-state feature extraction;
+- weighted graph message passing;
 - node-state updates;
-- propagation convergence diagnostics.
+- propagation convergence diagnostics;
+- information-structure propagation audit.
+
+Information audit
+-----------------
+Tracks:
+- mean entropy of row-wise softmax embeddings;
+- mean pairwise embedding distance;
+- between-node variance;
+- centered Frobenius norm;
+- numerical rank;
+- effective rank from singular-value distribution.
+
+These are representation diagnostics.
+They are not a proof of Shannon information conservation
+or biological information transfer.
 
 Important limits
 ----------------
-- This is a deterministic GNN propagation prototype.
-- The parameters are initialized but are not trained.
-- No biological data are inferred from synthetic data.
-- The network does not establish a consciousness measurement.
+- Parameters are initialized, not trained.
+- Synthetic data do not establish biological inference.
+- No consciousness measurement is established.
 - Fisher geometry remains specific to each stratum.
-- Different stratum dimensions are represented through a
-  common feature summary, not by adding their geometric volumes.
+- Different stratum dimensions are not added together.
 - Existing BIOFIELD modules are imported but never modified.
 
 Dependencies
 ------------
 Python 3.10+
 NumPy
-Existing BIOFIELD modules:
-- biofield_integrated_relational_engine.py
-- biofield_stratified_information_geometry.py
+Existing BIOFIELD modules.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -73,7 +84,7 @@ class GNNError(ValueError):
 
 
 # ============================================================
-# 1. GEOMETRIC NODE FEATURES
+# 1. GEOMETRIC AND RELATIONAL NODE FEATURES
 # ============================================================
 
 GEOMETRY_FEATURE_NAMES = (
@@ -100,14 +111,7 @@ def geometry_features_at(
     stratum: StatisticalStratum,
     sample_index: int,
 ) -> np.ndarray:
-    """
-    Extract a fixed-size feature vector from one sample of a stratum.
 
-    The vector preserves selected local geometric information while
-    allowing strata with different dimensions to enter the same GNN.
-
-    This is a feature projection, not a global geometric identification.
-    """
     index = int(sample_index)
 
     if index < 0 or index >= stratum.sample_count:
@@ -125,10 +129,11 @@ def geometry_features_at(
 
     sign, logdet = np.linalg.slogdet(metric)
 
-    if sign > 0 and np.isfinite(logdet):
-        fisher_logdet = float(logdet)
-    else:
-        fisher_logdet = 0.0
+    fisher_logdet = (
+        float(logdet)
+        if sign > 0 and np.isfinite(logdet)
+        else 0.0
+    )
 
     rank_tolerance = 1e-10 * max(
         float(np.max(np.abs(eigenvalues))),
@@ -162,7 +167,9 @@ def geometry_features_at(
     )
 
     if not np.all(np.isfinite(features)):
-        raise GNNError("Geometric feature extraction produced non-finite values.")
+        raise GNNError(
+            "Geometric feature extraction produced non-finite values."
+        )
 
     return features
 
@@ -170,7 +177,7 @@ def geometry_features_at(
 def relational_state_features(
     state: Optional[RelationalState],
 ) -> np.ndarray:
-    """Extract the four existing relational-state components."""
+
     if state is None:
         return np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
 
@@ -185,7 +192,9 @@ def relational_state_features(
     )
 
     if not np.all(np.isfinite(values)):
-        raise GNNError("Relational state contains non-finite values.")
+        raise GNNError(
+            "Relational state contains non-finite values."
+        )
 
     return values
 
@@ -197,22 +206,14 @@ def assemble_node_features(
     sample_indices: Optional[Mapping[str, int]] = None,
     relational_states: Optional[Mapping[str, RelationalState]] = None,
 ) -> Dict[str, np.ndarray]:
-    """
-    Assemble one feature vector per graph node.
 
-    Every graph node must be associated with a StatisticalStratum.
-    Different nodes may refer to different strata and sample indices.
-
-    The resulting feature vector contains:
-        9 geometric features
-        4 relational-state features
-    """
     indices = sample_indices or {}
     states = relational_states or {}
 
     node_features: Dict[str, np.ndarray] = {}
 
     for node in graph.nodes:
+
         if node not in strata_by_node:
             raise GNNError(
                 f"No statistical stratum provided for node {node!r}."
@@ -243,41 +244,58 @@ def assemble_node_features(
 
 @dataclass(frozen=True)
 class GraphFeatureMatrix:
-    """Ordered node features associated with a WeightedGraph."""
 
     nodes: Tuple[str, ...]
     matrix: np.ndarray
     feature_dimension: int
 
     def __post_init__(self) -> None:
+
         matrix = np.asarray(self.matrix, dtype=float)
 
         if matrix.ndim != 2:
-            raise GNNError("Feature matrix must be two-dimensional.")
+            raise GNNError(
+                "Feature matrix must be two-dimensional."
+            )
 
         if matrix.shape[0] != len(self.nodes):
-            raise GNNError("Node count and feature matrix rows differ.")
+            raise GNNError(
+                "Node count and feature matrix rows differ."
+            )
 
         if matrix.shape[1] != self.feature_dimension:
-            raise GNNError("Feature dimension is inconsistent.")
+            raise GNNError(
+                "Feature dimension is inconsistent."
+            )
 
         if not np.all(np.isfinite(matrix)):
-            raise GNNError("Feature matrix contains non-finite values.")
+            raise GNNError(
+                "Feature matrix contains non-finite values."
+            )
 
-        object.__setattr__(self, "matrix", matrix.copy())
+        object.__setattr__(
+            self,
+            "matrix",
+            matrix.copy(),
+        )
 
 
 def make_graph_feature_matrix(
     graph: WeightedGraph,
     node_features: Mapping[str, Sequence[float]],
 ) -> GraphFeatureMatrix:
-    """Convert node feature vectors into a stable ordered matrix."""
+
     nodes = tuple(sorted(graph.nodes))
 
-    missing = [node for node in nodes if node not in node_features]
+    missing = [
+        node for node in nodes
+        if node not in node_features
+    ]
 
     if missing:
-        raise GNNError(f"Missing node features: {missing}")
+        raise GNNError(
+            f"Missing node features: {missing}"
+        )
 
     rows = [
         np.asarray(node_features[node], dtype=float)
@@ -287,13 +305,19 @@ def make_graph_feature_matrix(
     if not rows:
         raise GNNError("Graph contains no nodes.")
 
-    dimensions = {row.size for row in rows}
+    if any(row.ndim != 1 for row in rows):
+        raise GNNError(
+            "Every node feature must be one-dimensional."
+        )
+
+    dimensions = {
+        row.size for row in rows
+    }
 
     if len(dimensions) != 1:
-        raise GNNError("All node feature vectors must have equal dimensions.")
-
-    if any(row.ndim != 1 for row in rows):
-        raise GNNError("Every node feature must be a one-dimensional vector.")
+        raise GNNError(
+            "All node feature vectors must have equal dimensions."
+        )
 
     matrix = np.stack(rows, axis=0)
 
@@ -312,14 +336,12 @@ def normalized_adjacency(
     graph: WeightedGraph,
     nodes: Sequence[str],
 ) -> np.ndarray:
-    """
-    Build a row-normalized weighted adjacency matrix.
 
-    An isolated node receives an all-zero neighborhood row.
-    No artificial self-loop is introduced.
-    """
     ordered_nodes = tuple(nodes)
-    index = {node: i for i, node in enumerate(ordered_nodes)}
+    index = {
+        node: i
+        for i, node in enumerate(ordered_nodes)
+    }
 
     adjacency = np.zeros(
         (len(ordered_nodes), len(ordered_nodes)),
@@ -327,24 +349,32 @@ def normalized_adjacency(
     )
 
     for source in ordered_nodes:
+
         neighbors = graph.adjacency[source]
 
         for target, weight in neighbors.items():
+
             if target not in index:
                 raise GNNError(
-                    f"Unknown neighbor {target!r} in graph adjacency."
+                    f"Unknown neighbor {target!r}."
                 )
 
             value = float(weight)
 
             if not np.isfinite(value) or value < 0.0:
-                raise GNNError("Graph weights must be finite and nonnegative.")
+                raise GNNError(
+                    "Graph weights must be finite and nonnegative."
+                )
 
-            adjacency[index[source], index[target]] = value
+            adjacency[
+                index[source],
+                index[target],
+            ] = value
 
     row_sums = np.sum(adjacency, axis=1)
 
     for i, total in enumerate(row_sums):
+
         if total > 0.0:
             adjacency[i] /= total
 
@@ -355,18 +385,39 @@ def aggregate_neighbor_messages(
     adjacency: np.ndarray,
     node_embeddings: np.ndarray,
 ) -> np.ndarray:
-    """Compute weighted mean messages received by each node."""
+
     adjacency = np.asarray(adjacency, dtype=float)
     embeddings = np.asarray(node_embeddings, dtype=float)
 
-    if adjacency.ndim != 2 or adjacency.shape[0] != adjacency.shape[1]:
-        raise GNNError("Adjacency matrix must be square.")
+    if adjacency.ndim != 2:
+        raise GNNError(
+            "Adjacency matrix must be two-dimensional."
+        )
+
+    if adjacency.shape[0] != adjacency.shape[1]:
+        raise GNNError(
+            "Adjacency matrix must be square."
+        )
 
     if embeddings.ndim != 2:
-        raise GNNError("Node embeddings must be a matrix.")
+        raise GNNError(
+            "Node embeddings must be a matrix."
+        )
 
     if adjacency.shape[1] != embeddings.shape[0]:
-        raise GNNError("Adjacency and embedding node counts differ.")
+        raise GNNError(
+            "Adjacency and embedding node counts differ."
+        )
+
+    if not np.all(np.isfinite(adjacency)):
+        raise GNNError(
+            "Adjacency contains non-finite values."
+        )
+
+    if not np.all(np.isfinite(embeddings)):
+        raise GNNError(
+            "Embeddings contain non-finite values."
+        )
 
     return adjacency @ embeddings
 
@@ -377,7 +428,6 @@ def aggregate_neighbor_messages(
 
 @dataclass(frozen=True)
 class GNNParameters:
-    """Fixed propagation parameters initialized with a reproducible seed."""
 
     input_projection: np.ndarray
     self_weights: np.ndarray
@@ -394,13 +444,11 @@ def initialize_parameters(
     *,
     seed: int = 20261225,
 ) -> GNNParameters:
-    """
-    Initialize deterministic propagation weights.
 
-    No training or optimization is performed by this function.
-    """
     if input_dimension < 1 or hidden_dimension < 1:
-        raise GNNError("Network dimensions must be positive.")
+        raise GNNError(
+            "Network dimensions must be positive."
+        )
 
     rng = np.random.default_rng(seed)
 
@@ -430,7 +478,10 @@ def initialize_parameters(
         size=(hidden_dimension, hidden_dimension),
     )
 
-    bias = np.zeros(hidden_dimension, dtype=float)
+    bias = np.zeros(
+        hidden_dimension,
+        dtype=float,
+    )
 
     return GNNParameters(
         input_projection=projection,
@@ -443,12 +494,11 @@ def initialize_parameters(
 
 
 # ============================================================
-# 5. PROPAGATION AND NODE UPDATE
+# 5. PROPAGATION RESULT
 # ============================================================
 
 @dataclass(frozen=True)
 class PropagationResult:
-    """Output of one complete graph propagation run."""
 
     nodes: Tuple[str, ...]
     embeddings: Mapping[str, np.ndarray]
@@ -458,23 +508,227 @@ class PropagationResult:
     tolerance: float
 
 
+# ============================================================
+# 6. INFORMATION AUDIT STRUCTURES
+# ============================================================
+
+@dataclass(frozen=True)
+class InformationAuditStep:
+    """Representation diagnostics at one propagation step."""
+
+    step: int
+    mean_softmax_entropy: float
+    mean_pairwise_distance: float
+    between_node_variance: float
+    centered_frobenius_norm: float
+    numerical_rank: int
+    effective_rank: float
+    singular_values: Tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class InformationAuditResult:
+    """Complete evolution of representation diagnostics."""
+
+    nodes: Tuple[str, ...]
+    steps: Tuple[InformationAuditStep, ...]
+    iteration_count: int
+    converged: bool
+    tolerance: float
+
+
+def _row_softmax_entropy(
+    embeddings: np.ndarray,
+) -> float:
+    """
+    Mean entropy of row-wise softmax representations.
+
+    This is a concentration diagnostic of the embedding coordinates.
+    It is not the Shannon entropy of the original input data.
+    """
+    values = np.asarray(embeddings, dtype=float)
+
+    if values.ndim != 2 or values.shape[0] < 1:
+        raise GNNError(
+            "Embedding matrix must contain at least one row."
+        )
+
+    shifted = values - np.max(
+        values,
+        axis=1,
+        keepdims=True,
+    )
+
+    exponentials = np.exp(shifted)
+
+    probabilities = exponentials / np.sum(
+        exponentials,
+        axis=1,
+        keepdims=True,
+    )
+
+    probabilities = np.clip(
+        probabilities,
+        1e-300,
+        1.0,
+    )
+
+    entropies = -np.sum(
+        probabilities * np.log(probabilities),
+        axis=1,
+    )
+
+    return float(np.mean(entropies))
+
+
+def _information_metrics(
+    embeddings: np.ndarray,
+    step: int,
+) -> InformationAuditStep:
+    """Compute representation diagnostics without modifying embeddings."""
+
+    values = np.asarray(embeddings, dtype=float)
+
+    if values.ndim != 2:
+        raise GNNError(
+            "Information audit expects a matrix."
+        )
+
+    if values.shape[0] < 1 or values.shape[1] < 1:
+        raise GNNError(
+            "Information audit requires non-empty embeddings."
+        )
+
+    if not np.all(np.isfinite(values)):
+        raise GNNError(
+            "Information audit received non-finite values."
+        )
+
+    mean_entropy = _row_softmax_entropy(values)
+
+    pairwise_distances = [
+        float(np.linalg.norm(values[i] - values[j]))
+        for i, j in combinations(
+            range(values.shape[0]),
+            2,
+        )
+    ]
+
+    mean_pairwise_distance = (
+        float(np.mean(pairwise_distances))
+        if pairwise_distances
+        else 0.0
+    )
+
+    centered = values - np.mean(
+        values,
+        axis=0,
+        keepdims=True,
+    )
+
+    between_node_variance = float(
+        np.mean(np.sum(centered ** 2, axis=1))
+    )
+
+    centered_norm = float(
+        np.linalg.norm(centered, ord="fro")
+    )
+
+    singular_values = np.linalg.svd(
+        centered,
+        compute_uv=False,
+    )
+
+    if singular_values.size:
+        maximum = float(np.max(singular_values))
+    else:
+        maximum = 0.0
+
+    tolerance = (
+        np.finfo(float).eps
+        * max(centered.shape)
+        * maximum
+    )
+
+    numerical_rank = int(
+        np.sum(singular_values > tolerance)
+    )
+
+    singular_sum = float(
+        np.sum(singular_values)
+    )
+
+    if singular_sum > 0.0:
+
+        spectrum_probabilities = (
+            singular_values / singular_sum
+        )
+
+        spectrum_probabilities = (
+            spectrum_probabilities[
+                spectrum_probabilities > 0.0
+            ]
+        )
+
+        spectrum_entropy = -float(
+            np.sum(
+                spectrum_probabilities
+                * np.log(spectrum_probabilities)
+            )
+        )
+
+        effective_rank = float(
+            np.exp(spectrum_entropy)
+        )
+
+    else:
+        effective_rank = 0.0
+
+    metrics = (
+        mean_entropy,
+        mean_pairwise_distance,
+        between_node_variance,
+        centered_norm,
+        effective_rank,
+    )
+
+    if not all(np.isfinite(value) for value in metrics):
+        raise GNNError(
+            "Information audit produced non-finite metrics."
+        )
+
+    return InformationAuditStep(
+        step=int(step),
+        mean_softmax_entropy=mean_entropy,
+        mean_pairwise_distance=mean_pairwise_distance,
+        between_node_variance=between_node_variance,
+        centered_frobenius_norm=centered_norm,
+        numerical_rank=numerical_rank,
+        effective_rank=effective_rank,
+        singular_values=tuple(
+            float(value)
+            for value in singular_values
+        ),
+    )
+
+
+# ============================================================
+# 7. RELATIONAL GNN
+# ============================================================
+
 class RelationalGNN:
     """
     Weighted relational message-passing network.
 
-    Update rule:
+    m_i(t) = sum_j A_ij h_j(t)
 
-        m_i(t) = sum_j A_ij h_j(t)
+    h_i(t+1) = tanh(
+        W_self h_i(t)
+        + W_message m_i(t)
+        + b
+    )
 
-        h_i(t+1) = tanh(
-            W_self h_i(t)
-            + W_message m_i(t)
-            + b
-        )
-
-    A is the row-normalized weighted adjacency matrix.
-
-    This is a fixed-parameter propagation network, not a trained model.
+    Fixed parameters; no training is performed.
     """
 
     def __init__(
@@ -485,6 +739,7 @@ class RelationalGNN:
         hidden_dimension: int = 16,
         seed: int = 20261225,
     ) -> None:
+
         self.graph = graph
 
         self.feature_matrix = make_graph_feature_matrix(
@@ -506,7 +761,7 @@ class RelationalGNN:
         )
 
     def initial_embeddings(self) -> np.ndarray:
-        """Project input features into the hidden representation space."""
+
         return np.tanh(
             self.feature_matrix.matrix
             @ self.parameters.input_projection
@@ -516,8 +771,11 @@ class RelationalGNN:
         self,
         embeddings: np.ndarray,
     ) -> np.ndarray:
-        """Perform one weighted message-passing iteration."""
-        current = np.asarray(embeddings, dtype=float)
+
+        current = np.asarray(
+            embeddings,
+            dtype=float,
+        )
 
         expected_shape = (
             len(self.nodes),
@@ -527,6 +785,11 @@ class RelationalGNN:
         if current.shape != expected_shape:
             raise GNNError(
                 f"Embedding shape must be {expected_shape}."
+            )
+
+        if not np.all(np.isfinite(current)):
+            raise GNNError(
+                "Embedding contains non-finite values."
             )
 
         messages = aggregate_neighbor_messages(
@@ -542,43 +805,54 @@ class RelationalGNN:
 
         return np.tanh(updated)
 
+    @staticmethod
+    def _relative_change(
+        previous: np.ndarray,
+        updated: np.ndarray,
+    ) -> float:
+
+        difference = float(
+            np.linalg.norm(updated - previous)
+        )
+
+        reference = max(
+            float(np.linalg.norm(previous)),
+            1e-12,
+        )
+
+        return difference / reference
+
     def run(
         self,
         *,
         max_iterations: int = 50,
         tolerance: float = 1e-7,
     ) -> PropagationResult:
-        """
-        Run message passing until convergence or iteration limit.
 
-        Convergence is measured by the normalized Frobenius variation
-        between consecutive embedding matrices.
-        """
         if max_iterations < 1:
-            raise GNNError("max_iterations must be positive.")
+            raise GNNError(
+                "max_iterations must be positive."
+            )
 
-        if tolerance <= 0.0:
-            raise GNNError("tolerance must be positive.")
+        if not np.isfinite(tolerance) or tolerance <= 0.0:
+            raise GNNError(
+                "tolerance must be positive and finite."
+            )
 
         embeddings = self.initial_embeddings()
         history = []
         converged = False
 
         for _ in range(max_iterations):
+
             updated = self.propagate_once(embeddings)
 
-            difference = float(
-                np.linalg.norm(updated - embeddings)
+            relative_change = self._relative_change(
+                embeddings,
+                updated,
             )
 
-            reference = max(
-                float(np.linalg.norm(embeddings)),
-                1e-12,
-            )
-
-            relative_change = difference / reference
             history.append(relative_change)
-
             embeddings = updated
 
             if relative_change <= tolerance:
@@ -599,17 +873,82 @@ class RelationalGNN:
             tolerance=float(tolerance),
         )
 
+    def audit_information(
+        self,
+        *,
+        max_iterations: int = 50,
+        tolerance: float = 1e-7,
+    ) -> InformationAuditResult:
+        """
+        Track representation structure from step 0 onward.
+
+        Step 0 is the initial projected embedding.
+        Each subsequent step follows one message-passing update.
+
+        The audit does not alter the network parameters or inputs.
+        """
+
+        if max_iterations < 1:
+            raise GNNError(
+                "max_iterations must be positive."
+            )
+
+        if not np.isfinite(tolerance) or tolerance <= 0.0:
+            raise GNNError(
+                "tolerance must be positive and finite."
+            )
+
+        embeddings = self.initial_embeddings()
+
+        history = [
+            _information_metrics(
+                embeddings,
+                step=0,
+            )
+        ]
+
+        converged = False
+        iteration_count = 0
+
+        for iteration in range(1, max_iterations + 1):
+
+            updated = self.propagate_once(embeddings)
+
+            relative_change = self._relative_change(
+                embeddings,
+                updated,
+            )
+
+            embeddings = updated
+
+            history.append(
+                _information_metrics(
+                    embeddings,
+                    step=iteration,
+                )
+            )
+
+            iteration_count = iteration
+
+            if relative_change <= tolerance:
+                converged = True
+                break
+
+        return InformationAuditResult(
+            nodes=self.nodes,
+            steps=tuple(history),
+            iteration_count=iteration_count,
+            converged=converged,
+            tolerance=float(tolerance),
+        )
+
 
 # ============================================================
-# 6. SYNTHETIC DEMONSTRATION
+# 8. SYNTHETIC DEMONSTRATION
 # ============================================================
 
-def synthetic_demo() -> PropagationResult:
-    """
-    Demonstrate the GNN with a small synthetic relational graph.
+def _build_synthetic_network() -> RelationalGNN:
 
-    The graph and statistical strata are illustrative only.
-    """
     graph = WeightedGraph(
         adjacency={
             "A": {"B": 0.8, "C": 0.2},
@@ -668,26 +1007,38 @@ def synthetic_demo() -> PropagationResult:
         sample_indices=sample_indices,
     )
 
-    network = RelationalGNN(
+    return RelationalGNN(
         graph,
         features,
         hidden_dimension=8,
         seed=20261225,
     )
 
+
+def synthetic_demo() -> PropagationResult:
+
+    network = _build_synthetic_network()
     return network.run()
 
 
+def synthetic_information_audit() -> InformationAuditResult:
+
+    network = _build_synthetic_network()
+    return network.audit_information()
+
+
 # ============================================================
-# 7. TESTS
+# 9. TESTS
 # ============================================================
 
 def run_tests() -> None:
+
     import unittest
 
     class TestRelationalGNN(unittest.TestCase):
 
         def setUp(self):
+
             self.graph = WeightedGraph(
                 adjacency={
                     "A": {"B": 1.0},
@@ -702,21 +1053,40 @@ def run_tests() -> None:
                 "C": np.array([0.5, 0.5, 1.0]),
             }
 
+        def make_network(self):
+            return RelationalGNN(
+                self.graph,
+                self.features,
+                hidden_dimension=5,
+                seed=42,
+            )
+
         def test_feature_matrix_shape(self):
+
             matrix = make_graph_feature_matrix(
                 self.graph,
                 self.features,
             )
-            self.assertEqual(matrix.matrix.shape, (3, 3))
+
+            self.assertEqual(
+                matrix.matrix.shape,
+                (3, 3),
+            )
 
         def test_feature_matrix_node_order(self):
+
             matrix = make_graph_feature_matrix(
                 self.graph,
                 self.features,
             )
-            self.assertEqual(matrix.nodes, ("A", "B", "C"))
+
+            self.assertEqual(
+                matrix.nodes,
+                ("A", "B", "C"),
+            )
 
         def test_missing_node_feature_rejected(self):
+
             with self.assertRaises(GNNError):
                 make_graph_feature_matrix(
                     self.graph,
@@ -724,6 +1094,7 @@ def run_tests() -> None:
                 )
 
         def test_inconsistent_dimensions_rejected(self):
+
             with self.assertRaises(GNNError):
                 make_graph_feature_matrix(
                     self.graph,
@@ -735,40 +1106,52 @@ def run_tests() -> None:
                 )
 
         def test_adjacency_is_row_normalized(self):
+
             matrix = normalized_adjacency(
                 self.graph,
                 ("A", "B", "C"),
             )
+
             np.testing.assert_allclose(
                 np.sum(matrix, axis=1),
                 np.ones(3),
             )
 
         def test_weighted_neighbor_aggregation(self):
+
             adjacency = np.array(
                 [
                     [0.0, 1.0],
                     [1.0, 0.0],
                 ]
             )
+
             embeddings = np.array(
                 [
                     [1.0, 2.0],
                     [3.0, 4.0],
                 ]
             )
+
             result = aggregate_neighbor_messages(
                 adjacency,
                 embeddings,
             )
+
             np.testing.assert_allclose(
                 result,
                 [[3.0, 4.0], [1.0, 2.0]],
             )
 
         def test_parameter_initialization_is_reproducible(self):
-            first = initialize_parameters(3, 4, seed=42)
-            second = initialize_parameters(3, 4, seed=42)
+
+            first = initialize_parameters(
+                3, 4, seed=42
+            )
+
+            second = initialize_parameters(
+                3, 4, seed=42
+            )
 
             np.testing.assert_allclose(
                 first.input_projection,
@@ -776,48 +1159,48 @@ def run_tests() -> None:
             )
 
         def test_initial_embedding_shape(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-                hidden_dimension=5,
-            )
+
+            network = self.make_network()
+
             self.assertEqual(
                 network.initial_embeddings().shape,
                 (3, 5),
             )
 
         def test_one_propagation_preserves_shape(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-                hidden_dimension=5,
-            )
+
+            network = self.make_network()
+
             initial = network.initial_embeddings()
             updated = network.propagate_once(initial)
 
-            self.assertEqual(updated.shape, initial.shape)
-            self.assertTrue(np.all(np.isfinite(updated)))
+            self.assertEqual(
+                updated.shape,
+                initial.shape,
+            )
+
+            self.assertTrue(
+                np.all(np.isfinite(updated))
+            )
 
         def test_run_returns_all_nodes(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-                hidden_dimension=5,
-            )
+
+            network = self.make_network()
             result = network.run(max_iterations=5)
 
             self.assertEqual(
                 set(result.embeddings),
                 {"A", "B", "C"},
             )
-            self.assertLessEqual(result.iteration_count, 5)
+
+            self.assertLessEqual(
+                result.iteration_count,
+                5,
+            )
 
         def test_convergence_history_is_finite(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-                hidden_dimension=5,
-            )
+
+            network = self.make_network()
             result = network.run(max_iterations=10)
 
             self.assertTrue(
@@ -828,36 +1211,225 @@ def run_tests() -> None:
             )
 
         def test_invalid_iteration_count_rejected(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-            )
+
+            network = self.make_network()
+
             with self.assertRaises(GNNError):
                 network.run(max_iterations=0)
 
         def test_invalid_tolerance_rejected(self):
-            network = RelationalGNN(
-                self.graph,
-                self.features,
-            )
+
+            network = self.make_network()
+
             with self.assertRaises(GNNError):
                 network.run(tolerance=0.0)
+
+        def test_information_audit_includes_initial_state(self):
+
+            network = self.make_network()
+
+            result = network.audit_information(
+                max_iterations=4
+            )
+
+            self.assertEqual(
+                result.steps[0].step,
+                0,
+            )
+
+            self.assertEqual(
+                result.iteration_count,
+                len(result.steps) - 1,
+            )
+
+        def test_information_audit_metrics_are_finite(self):
+
+            network = self.make_network()
+
+            result = network.audit_information(
+                max_iterations=5
+            )
+
+            for item in result.steps:
+
+                metrics = [
+                    item.mean_softmax_entropy,
+                    item.mean_pairwise_distance,
+                    item.between_node_variance,
+                    item.centered_frobenius_norm,
+                    item.effective_rank,
+                ]
+
+                self.assertTrue(
+                    all(np.isfinite(value) for value in metrics)
+                )
+
+        def test_information_audit_rank_is_bounded(self):
+
+            network = self.make_network()
+
+            result = network.audit_information(
+                max_iterations=3
+            )
+
+            for item in result.steps:
+
+                self.assertGreaterEqual(
+                    item.numerical_rank,
+                    0,
+                )
+
+                self.assertLessEqual(
+                    item.numerical_rank,
+                    min(3, 5),
+                )
+
+        def test_identical_embeddings_have_zero_dispersion(self):
+
+            embeddings = np.ones((3, 4), dtype=float)
+
+            metrics = _information_metrics(
+                embeddings,
+                step=0,
+            )
+
+            self.assertAlmostEqual(
+                metrics.mean_pairwise_distance,
+                0.0,
+            )
+
+            self.assertAlmostEqual(
+                metrics.between_node_variance,
+                0.0,
+            )
+
+            self.assertEqual(
+                metrics.numerical_rank,
+                0,
+            )
+
+        def test_information_audit_is_reproducible(self):
+
+            first = self.make_network().audit_information(
+                max_iterations=5
+            )
+
+            second = self.make_network().audit_information(
+                max_iterations=5
+            )
+
+            self.assertEqual(
+                first.steps,
+                second.steps,
+            )
+
+        def test_invalid_audit_tolerance_rejected(self):
+
+            network = self.make_network()
+
+            with self.assertRaises(GNNError):
+                network.audit_information(
+                    tolerance=0.0
+                )
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestRelationalGNN
     )
 
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    result = unittest.TextTestRunner(
+        verbosity=2
+    ).run(suite)
 
     if not result.wasSuccessful():
         raise SystemExit(1)
 
 
 # ============================================================
-# 8. CLI
+# 10. CLI
 # ============================================================
 
+def print_information_audit(
+    result: InformationAuditResult,
+) -> None:
+
+    print("=" * 100)
+    print("BIOFIELD — INFORMATION PROPAGATION AUDIT")
+    print("=" * 100)
+
+    print(f"Nodes: {len(result.nodes)}")
+    print(f"Iterations: {result.iteration_count}")
+    print(f"Converged: {result.converged}")
+    print(f"Tolerance: {result.tolerance:.3e}")
+
+    print()
+    print(
+        "STEP | ENTROPY | PAIR DIST. | NODE VAR. | "
+        "FROBENIUS | RANK | EFF. RANK"
+    )
+
+    print("-" * 100)
+
+    for item in result.steps:
+
+        print(
+            f"{item.step:4d} | "
+            f"{item.mean_softmax_entropy:8.5f} | "
+            f"{item.mean_pairwise_distance:10.6f} | "
+            f"{item.between_node_variance:9.6f} | "
+            f"{item.centered_frobenius_norm:9.6f} | "
+            f"{item.numerical_rank:4d} | "
+            f"{item.effective_rank:9.5f}"
+        )
+
+    first = result.steps[0]
+    last = result.steps[-1]
+
+    print()
+    print("INITIAL → FINAL")
+    print("-" * 100)
+
+    print(
+        "Mean pairwise distance: "
+        f"{first.mean_pairwise_distance:.10g} → "
+        f"{last.mean_pairwise_distance:.10g}"
+    )
+
+    print(
+        "Between-node variance: "
+        f"{first.between_node_variance:.10g} → "
+        f"{last.between_node_variance:.10g}"
+    )
+
+    print(
+        "Numerical rank: "
+        f"{first.numerical_rank} → "
+        f"{last.numerical_rank}"
+    )
+
+    print(
+        "Effective rank: "
+        f"{first.effective_rank:.10g} → "
+        f"{last.effective_rank:.10g}"
+    )
+
+    print()
+    print("Interpretation limits:")
+    print(
+        "- These are embedding-structure diagnostics."
+    )
+    print(
+        "- Softmax entropy is not input Shannon information."
+    )
+    print(
+        "- Reduced distances indicate representation homogenization."
+    )
+    print(
+        "- No biological information conservation is established."
+    )
+
+
 def main() -> None:
+
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -873,7 +1445,13 @@ def main() -> None:
     parser.add_argument(
         "--demo",
         action="store_true",
-        help="Run the synthetic propagation demonstration.",
+        help="Run synthetic propagation.",
+    )
+
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="Run information propagation audit.",
     )
 
     args = parser.parse_args()
@@ -882,11 +1460,18 @@ def main() -> None:
         run_tests()
         return
 
+    if args.audit:
+
+        result = synthetic_information_audit()
+        print_information_audit(result)
+        return
+
     result = synthetic_demo()
 
     print("=" * 68)
     print("BIOFIELD — RELATIONAL GRAPH NEURAL NETWORK")
     print("=" * 68)
+
     print(f"Nodes: {len(result.nodes)}")
     print(f"Iterations: {result.iteration_count}")
     print(f"Converged: {result.converged}")
@@ -899,8 +1484,11 @@ def main() -> None:
         )
 
     print("\nNode embedding dimensions:")
+
     for node, embedding in result.embeddings.items():
-        print(f"  {node}: {embedding.shape[0]}")
+        print(
+            f"  {node}: {embedding.shape[0]}"
+        )
 
     print("\nNote:")
     print(
