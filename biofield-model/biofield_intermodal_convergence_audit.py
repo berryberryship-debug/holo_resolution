@@ -25,24 +25,19 @@ OBJECTIFS
 2. Calculer un volume effectif informationnel.
 3. Distinguer convergence et gain multisensoriel.
 4. Fournir une inférence causale bayésienne.
-5. Examiner la relation entre efficacité unimodale
-   et gain multisensoriel relatif.
-6. Reproduire les lois géométriques HCT utiles à la comparaison.
+5. Examiner l'efficacité inverse.
+6. Reproduire les lois géométriques HCT utiles.
 7. Auditer les variations relatives VAK/HCT.
 8. Vérifier les propriétés mathématiques par tests.
 
 CONVERGENCE V/A/K
 -----------------
-Les distributions P_V, P_A et P_K sont des densités
-normalisées sur un même domaine spatial discrétisé.
-
-Pour chaque modalité m :
+Densités normalisées :
     sum(P_m[i] * deltaV[i]) = 1
 
-Convergence géométrique :
+Affinité géométrique :
     H[i] = (P_V[i] * P_A[i] * P_K[i]) ** (1/3)
 
-Affinité :
     Z = sum(H[i] * deltaV[i])
 
 Distribution normalisée :
@@ -51,52 +46,45 @@ Distribution normalisée :
 Volume effectif de Rényi-2 :
     V_eff = 1 / sum(q[i]**2 * deltaV[i])
 
-La détection du support commun repose sur l'existence
-d'au moins une cellule où les trois densités sont
-strictement positives. Elle ne repose pas sur un seuil
-absolu appliqué à l'affinité.
-
 HCT
 ---
-Résolution télémétrique à gradient constant :
+Résolution :
     h(r) = h0 * exp(k * r)
 
-Volume de cellule isotrope :
+Volume de cellule :
     V_cell(r) = h(r) ** dimensions
 
-Contraction structurelle :
-    s_i(r) = s_i(0) * exp(-lambda * r)
-
-Facteur de contraction :
+Contraction :
     C_H(r) = exp(-lambda * r)
 
-Étendue structurelle :
+Échelles contractées :
+    s_i(r) = s_i(0) * C_H(r)
+
+Étendue :
     L_H(r) = sqrt(sum(s_i(r)**2))
 
 AUDIT CROISÉ
 ------------
-Les grandeurs VAK et HCT sont comparées par leurs
-dérivées logarithmiques discrètes :
+Comparaison des dérivées logarithmiques discrètes :
 
     d ln(V_eff) / dr
     d ln(V_cell) / dr
     d ln(C_H) / dr
 
-Une divergence de signe est signalée lorsque les
-tendances logarithmiques comparées sont opposées.
+Une divergence est déclarée uniquement lorsque
+les deux tendances ont des signes strictement opposés.
 
 LIMITES
 -------
 - Les distributions VAK sont des entrées externes.
-- Le produit géométrique est un indice d'affinité,
-  pas une probabilité jointe démontrée.
-- Le modèle causal reçoit ses vraisemblances en entrée.
-- Le HCT est ici reproduit par ses lois mathématiques
-  pertinentes, sans importation du module HCT.
-- Le couplage numérique ne démontre pas une relation
-  physique entre les variables.
-- Le principe d'efficacité inverse est évalué comme
-  relation statistique, et non imposé comme loi universelle.
+- L'affinité géométrique n'est pas une probabilité
+  jointe démontrée.
+- Les vraisemblances causales sont fournies en entrée.
+- Les lois HCT sont reproduites sans importer le module HCT.
+- Le couplage compare des évolutions numériques :
+  il ne démontre pas une relation causale ou physique.
+- L'efficacité inverse est évaluée statistiquement,
+  sans être imposée comme loi universelle.
 """
 
 from __future__ import annotations
@@ -218,7 +206,7 @@ def _validate_vector(
     try:
         if len(values) == 0:
             raise IntermodalAuditError(
-                f"{name}: distribution vide."
+                f"{name}: séquence vide."
             )
     except TypeError as exc:
         raise IntermodalAuditError(
@@ -273,6 +261,13 @@ def _validate_cell_volumes(
 
 
 def _safe_exp(value: float, name: str) -> float:
+    """
+    Exponentielle contrôlée.
+
+    Refuse les résultats nuls par sous-débordement
+    ainsi que les résultats non finis.
+    """
+
     exponent = _as_finite_float(value, name)
 
     try:
@@ -294,14 +289,20 @@ def _logsumexp(values: Sequence[float]) -> float:
     """
     Calcul stable de log(sum(exp(values))).
 
-    Les valeurs -inf sont admises pour représenter
-    les cellules hors support.
+    Les valeurs -inf représentent les cellules hors support.
+    Les valeurs NaN et +inf sont refusées.
     """
 
     if not values:
         raise IntermodalAuditError(
             "logsumexp: séquence vide."
         )
+
+    for value in values:
+        if value != float("-inf") and not isfinite(value):
+            raise IntermodalAuditError(
+                "logsumexp: valeur non finie invalide."
+            )
 
     finite_values = [
         value for value in values
@@ -337,9 +338,9 @@ def validate_probability_density(
     name: str,
 ) -> tuple[float, ...]:
     """
-    Vérifie qu'une densité est normalisée sur le domaine.
+    Vérifie la normalisation :
 
-    sum(density[i] * cell_volumes[i]) == 1
+        sum(density[i] * cell_volumes[i]) = 1
     """
 
     values = _validate_vector(density, name)
@@ -381,19 +382,23 @@ def compute_intermodal_convergence(
     """
     Calcule l'affinité géométrique V/A/K et le volume effectif.
 
-    La détection du support commun est exacte au niveau
-    des valeurs représentées :
+    Support commun :
+        P_V[i] > 0 et P_A[i] > 0 et P_K[i] > 0
 
-        support commun :
-            P_V[i] > 0 et P_A[i] > 0 et P_K[i] > 0
+    Affinité :
+        Z = sum((P_V * P_A * P_K)**(1/3) * deltaV)
 
-    Une absence de support commun produit :
-        affinity = 0
-        effective_volume = None
-        normalized_density = (0, ..., 0)
+    Volume effectif :
+        V_eff = 1 / sum(q[i]**2 * deltaV[i])
 
-    La formulation logarithmique réduit les risques
-    de sous-dépassement lors du produit géométrique.
+    Le calcul du volume effectif utilise directement
+    les logarithmes de q afin d'éviter un sous-débordement
+    intermédiaire lors de la mise au carré des densités.
+
+    Si l'affinité est mathématiquement positive mais
+    non représentable en float, une erreur explicite
+    est levée plutôt que de retourner une fausse absence
+    de recouvrement.
     """
 
     visual_raw = _validate_vector(
@@ -486,22 +491,36 @@ def compute_intermodal_convergence(
 
     if not isfinite(affinity) or affinity <= 0.0:
         raise IntermodalAuditError(
-            "Affinité intermodale non représentable."
+            "Affinité positive mais non représentable en float."
         )
 
-    normalized: list[float] = []
+    # Calcul de log(q[i]) sans dépendre de la représentation
+    # intermédiaire de q[i].
+    log_normalized: list[float] = []
 
     for value in log_geometric:
         if value == float("-inf"):
+            log_normalized.append(float("-inf"))
+        else:
+            log_normalized.append(value - log_affinity)
+
+    normalized: list[float] = []
+
+    for value in log_normalized:
+        if value == float("-inf"):
             normalized.append(0.0)
         else:
-            normalized.append(
-                exp(value - log_affinity)
-            )
+            try:
+                normalized.append(exp(value))
+            except OverflowError as exc:
+                raise IntermodalAuditError(
+                    "Densité normalisée hors capacité numérique."
+                ) from exc
 
+    # Calcul direct de log(integrale(q**2)).
+    # Évite log(0) lorsqu'une valeur q sous-déborde en float.
     log_squared_terms = [
-        2.0 * log(normalized[index])
-        + log(volumes[index])
+        2.0 * log_normalized[index] + log(volumes[index])
         for index in support_indices
     ]
 
@@ -509,20 +528,10 @@ def compute_intermodal_convergence(
         log_squared_terms
     )
 
-    try:
-        effective_volume = exp(-log_squared_integral)
-    except OverflowError as exc:
-        raise IntermodalAuditError(
-            "Volume effectif hors capacité numérique."
-        ) from exc
-
-    if (
-        not isfinite(effective_volume)
-        or effective_volume <= 0.0
-    ):
-        raise IntermodalAuditError(
-            "Volume effectif nul ou non fini."
-        )
+    effective_volume = _safe_exp(
+        -log_squared_integral,
+        "effective_volume_exponent",
+    )
 
     return ConvergenceResult(
         affinity=affinity,
@@ -543,13 +552,11 @@ def compute_multisensory_gain(
     multisensory_response: float,
 ) -> MultisensoryGain:
     """
-    Calcule le gain absolu et relatif.
+    Gain absolu :
+        G_abs = R_VAK - R_max
 
-    R_max = max(R_V, R_A, R_K)
-
-    G_abs = R_VAK - R_max
-
-    G_rel = (R_VAK - R_max) / R_max
+    Gain relatif :
+        G_rel = (R_VAK - R_max) / R_max
 
     Les réponses doivent être exprimées dans une unité
     commune et être non négatives.
@@ -580,6 +587,11 @@ def compute_multisensory_gain(
     absolute_gain = values[3] - reference
     relative_gain = absolute_gain / reference
 
+    if not isfinite(relative_gain):
+        raise IntermodalAuditError(
+            "Gain relatif non représentable."
+        )
+
     return MultisensoryGain(
         absolute_gain=absolute_gain,
         relative_gain=relative_gain,
@@ -596,12 +608,12 @@ def compute_causal_inference(
     likelihood_separate_causes: float,
 ) -> CausalInference:
     """
-    Calcule P(C=1 | données) à partir de deux vraisemblances.
+    Calcule :
 
-    P(C=1 | D) =
-        P(D | C=1) P(C=1)
-        -----------------------------------------------
-        P(D | C=1)P(C=1) + P(D | C=2)P(C=2)
+        P(C=1 | D) =
+            P(D | C=1) P(C=1)
+            -----------------------------------------
+            P(D | C=1)P(C=1) + P(D | C=2)P(C=2)
 
     Les vraisemblances sont fournies par le protocole
     ou le modèle expérimental.
@@ -639,13 +651,21 @@ def compute_causal_inference(
         + (1.0 - prior) * likelihood_separate
     )
 
-    if denominator <= 0.0:
+    if denominator <= 0.0 or not isfinite(denominator):
         raise IntermodalAuditError(
             "Impossible de calculer le posterior : "
-            "les deux vraisemblances pondérées sont nulles."
+            "les vraisemblances pondérées sont nulles "
+            "ou non représentables."
         )
 
     posterior_common = numerator / denominator
+
+    if not isfinite(posterior_common):
+        raise IntermodalAuditError(
+            "Posterior causal non représentable."
+        )
+
+    posterior_common = min(1.0, max(0.0, posterior_common))
 
     return CausalInference(
         common_cause_posterior=posterior_common,
@@ -668,7 +688,8 @@ def audit_inverse_effectiveness(
     Une pente négative est compatible avec une tendance
     inverse dans les conditions observées.
 
-    Elle ne démontre pas un mécanisme causal.
+    La pente et la corrélation décrivent une association
+    statistique, sans démontrer un mécanisme causal.
     """
 
     x = _validate_vector(
@@ -677,8 +698,8 @@ def audit_inverse_effectiveness(
     )
 
     y = tuple(
-        _as_finite_float(value, "relative_gain")
-        for value in relative_gains
+        _as_finite_float(value, f"relative_gains[{index}]")
+        for index, value in enumerate(relative_gains)
     )
 
     if len(x) != len(y) or len(x) < 3:
@@ -715,6 +736,15 @@ def audit_inverse_effectiveness(
     correlation = covariance / sqrt(
         sum_x2 * sum_y2
     )
+
+    if not isfinite(slope) or not isfinite(correlation):
+        raise IntermodalAuditError(
+            "Statistique d'efficacité inverse non finie."
+        )
+
+    # Protection contre les légers dépassements de [-1, 1]
+    # dus aux arrondis flottants.
+    correlation = min(1.0, max(-1.0, correlation))
 
     return InverseEffectivenessResult(
         slope=slope,
@@ -753,10 +783,6 @@ def compute_hct_geometry(
 
     Étendue :
         L_H(r) = sqrt(sum(s_i(r)**2))
-
-    Les paramètres sont exprimés dans les unités indiquées
-    par leur nom. Le gradient et le taux de contraction
-    sont exprimés en mètre inverse.
     """
 
     distance = _as_finite_float(
@@ -849,9 +875,15 @@ def compute_hct_geometry(
             "Échelle contractée invalide."
         )
 
-    structure_extent = sqrt(
-        sum(scale ** 2 for scale in contracted_scales)
-    )
+    try:
+        squared_extent = sum(
+            scale ** 2 for scale in contracted_scales
+        )
+        structure_extent = sqrt(squared_extent)
+    except OverflowError as exc:
+        raise IntermodalAuditError(
+            "Étendue structurelle hors capacité numérique."
+        ) from exc
 
     if not isfinite(structure_extent) or structure_extent <= 0.0:
         raise IntermodalAuditError(
@@ -869,7 +901,7 @@ def compute_hct_geometry(
 
 
 # ============================================================
-# AUDIT CROISÉ HCT / VAK
+# DÉRIVÉES LOGARITHMIQUES DISCRÈTES
 # ============================================================
 
 def _logarithmic_slopes(
@@ -882,7 +914,7 @@ def _logarithmic_slopes(
 
         [ln(y[i+1]) - ln(y[i])] / [r[i+1] - r[i]]
 
-    L'unité résultante est m^-1 lorsque r est en mètres.
+    Unité : m^-1 lorsque r est exprimé en mètres.
     """
 
     slopes: list[float] = []
@@ -909,6 +941,28 @@ def _logarithmic_slopes(
     return tuple(slopes)
 
 
+def _opposite_trends(
+    first: float,
+    second: float,
+) -> bool:
+    """
+    Détecte exclusivement des signes strictement opposés.
+
+    Positif / négatif : divergence.
+    Négatif / positif : divergence.
+    Zéro / positif ou zéro / négatif : pas de divergence.
+    """
+
+    return (
+        (first < 0.0 and second > 0.0)
+        or (first > 0.0 and second < 0.0)
+    )
+
+
+# ============================================================
+# AUDIT CROISÉ HCT / VAK
+# ============================================================
+
 def audit_hct_vak_coupling(
     distances_m: Sequence[float],
     effective_volumes: Sequence[float],
@@ -926,7 +980,7 @@ def audit_hct_vak_coupling(
             volumes effectifs VAK strictement positifs.
 
         hct_cell_volumes :
-            volumes de cellules HCT strictement positifs.
+            volumes cellulaires HCT strictement positifs.
 
         contraction_factors :
             facteurs de contraction HCT strictement positifs.
@@ -942,21 +996,19 @@ def audit_hct_vak_coupling(
             d ln(C_H) / dr
 
         vak_cell_divergence :
-            True si les tendances VAK et V_cell
-            ont des signes opposés.
+            divergence stricte des signes VAK / volume HCT.
 
         vak_contraction_divergence :
-            True si les tendances VAK et C_H
-            ont des signes opposés.
+            divergence stricte des signes VAK / contraction HCT.
 
-    Une divergence signifie uniquement que les tendances
-    numériques sont opposées. Elle ne constitue pas, à elle
-    seule, une réfutation physique du modèle.
+    Une divergence indique seulement des tendances
+    numériques opposées. Elle ne démontre pas une
+    relation causale ou une réfutation physique.
     """
 
     distances = tuple(
-        _as_finite_float(value, "distance_m")
-        for value in distances_m
+        _as_finite_float(value, f"distances_m[{index}]")
+        for index, value in enumerate(distances_m)
     )
 
     if len(distances) < 2:
@@ -1023,12 +1075,12 @@ def audit_hct_vak_coupling(
     )
 
     vak_cell_divergence = tuple(
-        vak * cell < 0.0
+        _opposite_trends(vak, cell)
         for vak, cell in zip(vak_slopes, cell_slopes)
     )
 
     vak_contraction_divergence = tuple(
-        vak * contraction < 0.0
+        _opposite_trends(vak, contraction)
         for vak, contraction in zip(
             vak_slopes,
             contraction_slopes,
@@ -1051,7 +1103,7 @@ def audit_hct_vak_coupling(
 
 
 # ============================================================
-# TESTS UNITAIRES
+# TESTS UNITAIRES : CONVERGENCE V/A/K
 # ============================================================
 
 class TestIntermodalConvergence(unittest.TestCase):
@@ -1061,10 +1113,7 @@ class TestIntermodalConvergence(unittest.TestCase):
         density = (0.5, 0.3, 0.2)
 
         result = compute_intermodal_convergence(
-            density,
-            density,
-            density,
-            volumes,
+            density, density, density, volumes
         )
 
         self.assertAlmostEqual(result.affinity, 1.0)
@@ -1133,10 +1182,7 @@ class TestIntermodalConvergence(unittest.TestCase):
         density = (0.25, 0.25, 0.25)
 
         result = compute_intermodal_convergence(
-            density,
-            density,
-            density,
-            volumes,
+            density, density, density, volumes
         )
 
         self.assertAlmostEqual(
@@ -1151,24 +1197,18 @@ class TestIntermodalConvergence(unittest.TestCase):
         )
 
     def test_06_subdivision_invariance(self):
-        original_volumes = (1000.0,)
-        original_density = (0.001,)
-
         original = compute_intermodal_convergence(
-            original_density,
-            original_density,
-            original_density,
-            original_volumes,
+            (0.001,),
+            (0.001,),
+            (0.001,),
+            (1000.0,),
         )
 
-        subdivided_volumes = (500.0, 500.0)
-        subdivided_density = (0.001, 0.001)
-
         subdivided = compute_intermodal_convergence(
-            subdivided_density,
-            subdivided_density,
-            subdivided_density,
-            subdivided_volumes,
+            (0.001, 0.001),
+            (0.001, 0.001),
+            (0.001, 0.001),
+            (500.0, 500.0),
         )
 
         self.assertAlmostEqual(
@@ -1209,13 +1249,11 @@ class TestIntermodalConvergence(unittest.TestCase):
             )
 
     def test_10_effective_volume_positive(self):
-        volumes = (1.0, 1.0)
-
         result = compute_intermodal_convergence(
             (0.5, 0.5),
             (0.5, 0.5),
             (0.5, 0.5),
-            volumes,
+            (1.0, 1.0),
         )
 
         self.assertGreater(result.effective_volume, 0.0)
@@ -1232,6 +1270,10 @@ class TestIntermodalConvergence(unittest.TestCase):
         self.assertGreater(result.affinity, 0.0)
         self.assertIsNotNone(result.effective_volume)
 
+
+# ============================================================
+# TESTS UNITAIRES : GAIN MULTISENSORIEL
+# ============================================================
 
 class TestMultisensoryGain(unittest.TestCase):
 
@@ -1257,6 +1299,10 @@ class TestMultisensoryGain(unittest.TestCase):
                 0.0, 0.0, 0.0, 1.0
             )
 
+
+# ============================================================
+# TESTS UNITAIRES : INFÉRENCE CAUSALE
+# ============================================================
 
 class TestCausalInference(unittest.TestCase):
 
@@ -1302,6 +1348,10 @@ class TestCausalInference(unittest.TestCase):
         )
 
 
+# ============================================================
+# TESTS UNITAIRES : EFFICACITÉ INVERSE
+# ============================================================
+
 class TestInverseEffectiveness(unittest.TestCase):
 
     def test_18_negative_inverse_trend(self):
@@ -1338,6 +1388,10 @@ class TestInverseEffectiveness(unittest.TestCase):
             )
 
 
+# ============================================================
+# TESTS UNITAIRES : GÉOMÉTRIE HCT
+# ============================================================
+
 class TestHCTGeometry(unittest.TestCase):
 
     def test_23_zero_distance_preserves_initial_state(self):
@@ -1352,10 +1406,12 @@ class TestHCTGeometry(unittest.TestCase):
         self.assertAlmostEqual(result.resolution_m, 0.01)
         self.assertAlmostEqual(result.cell_volume, 1e-6)
         self.assertAlmostEqual(result.contraction_factor, 1.0)
+
         self.assertEqual(
             result.contracted_scales,
             (1.0, 2.0, 2.0),
         )
+
         self.assertAlmostEqual(result.structure_extent, 3.0)
 
     def test_24_constant_gradient_resolution(self):
@@ -1408,6 +1464,10 @@ class TestHCTGeometry(unittest.TestCase):
                 1.0, 1.0, 0.0, (1.0,), -0.5
             )
 
+
+# ============================================================
+# TESTS UNITAIRES : COUPLAGE HCT / VAK
+# ============================================================
 
 class TestHCTVAKCoupling(unittest.TestCase):
 
@@ -1469,6 +1529,9 @@ class TestHCTVAKCoupling(unittest.TestCase):
             result.contraction_log_slopes,
             (0.0, 0.0),
         )
+
+        self.assertFalse(any(result.vak_cell_divergence))
+        self.assertFalse(any(result.vak_contraction_divergence))
 
     def test_31_mismatched_series_rejected(self):
         with self.assertRaises(IntermodalAuditError):
