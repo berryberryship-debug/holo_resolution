@@ -1341,6 +1341,11 @@ def run_tests() -> None:
             TestResidualRetention
         )
     )
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(
+            TestNodeIdentityAudit
+        )
+    )
 
     result = unittest.TextTestRunner(
         verbosity=2
@@ -1543,7 +1548,164 @@ class TestResidualRetention(unittest.TestCase):
 
 
 # ============================================================
-# 11. CLI
+# 11. NODE IDENTITY PERSISTENCE AUDIT
+# ============================================================
+
+@dataclass(frozen=True)
+class NodeIdentityResult:
+    alpha: float
+    iteration_budget: int
+    mean_self_cosine: float
+    minimum_self_cosine: float
+    identity_match_rate: float
+    mean_pairwise_distance: float
+    between_node_variance: float
+    converged_at_budget: bool
+
+
+def _cosine_similarity_rows(
+    initial: np.ndarray,
+    final: np.ndarray,
+) -> np.ndarray:
+    """Return row-wise cosine similarities, defining zero-norm cases as 0."""
+    if initial.shape != final.shape or initial.ndim != 2:
+        raise OversmoothingAuditError("Embedding matrices must have matching 2D shapes.")
+    numerator = np.sum(initial * final, axis=1)
+    denominator = np.linalg.norm(initial, axis=1) * np.linalg.norm(final, axis=1)
+    return np.divide(
+        numerator,
+        denominator,
+        out=np.zeros_like(numerator, dtype=float),
+        where=denominator > 0.0,
+    )
+
+
+def _identity_match_rate(
+    initial: np.ndarray,
+    final: np.ndarray,
+) -> float:
+    """Fraction of final rows nearest to their corresponding initial row."""
+    if initial.shape != final.shape or initial.ndim != 2:
+        raise OversmoothingAuditError("Embedding matrices must have matching 2D shapes.")
+    distances = np.linalg.norm(final[:, None, :] - initial[None, :, :], axis=2)
+    assignments = np.argmin(distances, axis=1)
+    return float(np.mean(assignments == np.arange(initial.shape[0])))
+
+
+def run_node_identity_audit(
+    alpha: float,
+    iteration_budget: int,
+    *,
+    tolerance: float = 1e-7,
+) -> NodeIdentityResult:
+    """Evaluate node correspondence at an identical, fixed iteration budget."""
+    if not np.isfinite(alpha) or not 0.0 <= alpha < 1.0:
+        raise OversmoothingAuditError("alpha must be finite and in [0, 1).")
+    if iteration_budget < 1:
+        raise OversmoothingAuditError("iteration_budget must be positive.")
+    if not np.isfinite(tolerance) or tolerance <= 0.0:
+        raise OversmoothingAuditError("tolerance must be positive and finite.")
+
+    network = _build_synthetic_network()
+    initial = network.initial_embeddings()
+    embeddings = initial.copy()
+    converged = False
+    for _ in range(iteration_budget):
+        updated = alpha * embeddings + (1.0 - alpha) * network.propagate_once(embeddings)
+        change = _retention_relative_change(embeddings, updated)
+        embeddings = updated
+        if change <= tolerance:
+            converged = True
+
+    cosine = _cosine_similarity_rows(initial, embeddings)
+    metrics = _information_metrics(embeddings, step=iteration_budget)
+    return NodeIdentityResult(
+        alpha=float(alpha),
+        iteration_budget=int(iteration_budget),
+        mean_self_cosine=float(np.mean(cosine)),
+        minimum_self_cosine=float(np.min(cosine)),
+        identity_match_rate=_identity_match_rate(initial, embeddings),
+        mean_pairwise_distance=float(metrics.mean_pairwise_distance),
+        between_node_variance=float(metrics.between_node_variance),
+        converged_at_budget=converged,
+    )
+
+
+def run_node_identity_sweep(
+    alphas: Tuple[float, ...] = (0.0, 0.25, 0.50, 0.75, 0.90),
+    iteration_budgets: Tuple[int, ...] = (32, 64),
+    *,
+    tolerance: float = 1e-7,
+) -> Tuple[NodeIdentityResult, ...]:
+    if not alphas or len(set(alphas)) != len(alphas):
+        raise OversmoothingAuditError("Alpha values must be nonempty and unique.")
+    if not iteration_budgets or any(value < 1 for value in iteration_budgets):
+        raise OversmoothingAuditError("Iteration budgets must be positive.")
+    if len(set(iteration_budgets)) != len(iteration_budgets):
+        raise OversmoothingAuditError("Iteration budgets must be unique.")
+    return tuple(
+        run_node_identity_audit(alpha, budget, tolerance=tolerance)
+        for budget in iteration_budgets
+        for alpha in alphas
+    )
+
+
+def print_node_identity_audit(results: Tuple[NodeIdentityResult, ...]) -> None:
+    print("=" * 112)
+    print("BIOFIELD — NODE IDENTITY PERSISTENCE AUDIT")
+    print("=" * 112)
+    print("alpha | budget | converged | mean self-cos | min self-cos | identity match | pair distance | node variance")
+    print("-" * 112)
+    for item in results:
+        print(
+            f"{item.alpha:5.2f} | {item.iteration_budget:6d} | "
+            f"{str(item.converged_at_budget):9s} | {item.mean_self_cosine:13.6f} | "
+            f"{item.minimum_self_cosine:12.6f} | {item.identity_match_rate:14.3f} | "
+            f"{item.mean_pairwise_distance:13.6e} | {item.between_node_variance:13.6e}"
+        )
+    print("\nInterpretation limits:")
+    print("- Self-cosine measures vector orientation, not semantic identity.")
+    print("- Identity match is nearest-neighbor correspondence to initial embeddings.")
+    print("- A match rate of 1.0 is a correspondence diagnostic, not proof of preserved meaning.")
+    print("- All results use the same synthetic graph and fixed iteration budgets.")
+    print("- No biological identity or consciousness measurement is established.")
+
+
+class TestNodeIdentityAudit(unittest.TestCase):
+    def test_identical_rows_have_unit_cosine(self):
+        values = np.array([[1.0, 0.0], [0.0, 2.0]])
+        np.testing.assert_allclose(_cosine_similarity_rows(values, values), [1.0, 1.0])
+
+    def test_zero_vector_cosine_is_finite(self):
+        values = _cosine_similarity_rows(np.zeros((1, 2)), np.ones((1, 2)))
+        np.testing.assert_allclose(values, [0.0])
+
+    def test_identity_match_for_unchanged_embeddings(self):
+        values = np.eye(3)
+        self.assertEqual(_identity_match_rate(values, values), 1.0)
+
+    def test_identity_sweep_uses_fixed_budgets(self):
+        results = run_node_identity_sweep(alphas=(0.0, 0.5), iteration_budgets=(2, 4))
+        self.assertEqual([item.iteration_budget for item in results], [2, 2, 4, 4])
+
+    def test_identity_metrics_are_bounded_and_finite(self):
+        result = run_node_identity_audit(0.5, 4)
+        self.assertTrue(np.isfinite(result.mean_self_cosine))
+        self.assertTrue(np.isfinite(result.minimum_self_cosine))
+        self.assertGreaterEqual(result.identity_match_rate, 0.0)
+        self.assertLessEqual(result.identity_match_rate, 1.0)
+
+    def test_invalid_identity_budget_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_node_identity_audit(0.5, 0)
+
+    def test_invalid_identity_alpha_rejected(self):
+        with self.assertRaises(OversmoothingAuditError):
+            run_node_identity_audit(1.0, 4)
+
+
+# ============================================================
+# 12. CLI
 # ============================================================
 
 def print_information_audit(
@@ -1659,6 +1821,12 @@ def main() -> None:
     )
 
     parser.add_argument(
+        "--identity-audit",
+        action="store_true",
+        help="Audit nodal identity persistence at fixed iteration budgets.",
+    )
+
+    parser.add_argument(
         "--iterations",
         type=int,
         default=64,
@@ -1690,6 +1858,14 @@ def main() -> None:
             tolerance=args.tolerance,
         )
         print_retention_audit(results)
+        return
+
+    if args.identity_audit:
+        results = run_node_identity_sweep(
+            iteration_budgets=(32, 64),
+            tolerance=args.tolerance,
+        )
+        print_node_identity_audit(results)
         return
 
     result = synthetic_demo()
