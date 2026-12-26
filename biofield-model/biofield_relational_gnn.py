@@ -58,8 +58,10 @@ Important limits
 - Existing BIOFIELD modules are imported but never modified.
 - k-NN neighborhood overlap measures local combinatorial graph adjacency,
   not persistent homology (Betti numbers or topological cycles).
-- Convergence reflects reaching an iterative numerical fixed point, not
-  Lyapunov stability or biological homeostasis.
+- The fixed-point stopping criterion records only that the relative change
+  between two successive iterates fell below a tolerance; it does not prove
+  Cauchy convergence of the whole sequence, Lyapunov stability, or
+  biological homeostasis.
 
 Dependencies
 ------------
@@ -256,6 +258,7 @@ GEOMETRY_FEATURE_NAMES = (
     "probability_entropy",
     "fisher_trace",
     "fisher_logdet",
+    "fisher_is_positive_definite",
     "fisher_min_eigenvalue",
     "fisher_max_eigenvalue",
     "fisher_rank_ratio",
@@ -275,44 +278,102 @@ def geometry_features_at(
     stratum: StatisticalStratum,
     sample_index: int,
 ) -> np.ndarray:
+    """
+    Extract geometric features at a single sample of a StatisticalStratum.
 
+    Performs explicit structural validation of the stratum data before
+    feature computation.  This is required because an external module may
+    supply the stratum; invalid geometry must not silently produce
+    numerically plausible but statistically meaningless features.
+    """
     index = int(sample_index)
 
     if index < 0 or index >= stratum.sample_count:
         raise GNNError("Sample index is outside the stratum.")
 
-    coordinates = stratum.coordinates[index]
-    probabilities = stratum.probabilities[index]
-    metric = stratum.metric_at(index)
+    if stratum.dimension < 1:
+        raise GNNError("Stratum dimension must be positive.")
+
+    # --- coordinate validation ---
+    coordinates = np.asarray(stratum.coordinates[index], dtype=float)
+    if coordinates.ndim != 1 or coordinates.size != stratum.dimension:
+        raise GNNError(
+            f"Coordinate vector shape {coordinates.shape} is inconsistent "
+            f"with stratum dimension {stratum.dimension}."
+        )
+    if not np.all(np.isfinite(coordinates)):
+        raise GNNError("Coordinates contain non-finite values.")
+
+    # --- probability validation ---
+    probabilities = np.asarray(stratum.probabilities[index], dtype=float)
+    if probabilities.ndim != 1 or probabilities.size < 1:
+        raise GNNError("Probability vector must be a non-empty 1-D array.")
+    if not np.all(np.isfinite(probabilities)):
+        raise GNNError("Probabilities contain non-finite values.")
+    if np.any(probabilities < 0.0):
+        raise GNNError("Probabilities must be non-negative.")
+    prob_sum = float(np.sum(probabilities))
+    if not np.isfinite(prob_sum) or abs(prob_sum - 1.0) > 1e-6:
+        raise GNNError(
+            f"Probabilities are not normalised (sum = {prob_sum})."
+        )
+
+    # --- quadrature weight validation ---
+    quadrature_weight = float(stratum.quadrature_weights[index])
+    if not np.isfinite(quadrature_weight) or quadrature_weight < 0.0:
+        raise GNNError(
+            "Quadrature weight must be finite and non-negative."
+        )
+
+    # --- Fisher metric validation ---
+    metric = np.asarray(stratum.metric_at(index), dtype=float)
+    expected_shape = (stratum.dimension, stratum.dimension)
+    if metric.shape != expected_shape:
+        raise GNNError(
+            f"Metric tensor shape {metric.shape} is inconsistent "
+            f"with expected {expected_shape}."
+        )
+    if not np.all(np.isfinite(metric)):
+        raise GNNError("Metric tensor contains non-finite values.")
+
+    # Symmetry (up to numerical tolerance)
+    if not np.allclose(metric, metric.T, rtol=1e-8, atol=1e-10):
+        raise GNNError("Fisher metric tensor is not symmetric.")
 
     eigenvalues = np.linalg.eigvalsh(metric)
+
+    # Positive semi-definiteness: all eigenvalues >= -tol
+    psd_tol = 1e-10 * max(float(np.max(np.abs(eigenvalues))), 1.0)
+    if np.any(eigenvalues < -psd_tol):
+        raise GNNError(
+            "Fisher metric tensor is not positive semi-definite."
+        )
 
     trace = float(np.trace(metric))
     minimum_eigenvalue = float(np.min(eigenvalues))
     maximum_eigenvalue = float(np.max(eigenvalues))
 
-    sign, logdet = np.linalg.slogdet(metric)
-
-    fisher_logdet = (
-        float(logdet)
-        if sign > 0 and np.isfinite(logdet)
-        else 0.0
-    )
-
+    # Rank and positive-definiteness
     rank_tolerance = 1e-10 * max(
         float(np.max(np.abs(eigenvalues))),
         1.0,
     )
-
     rank = int(np.sum(eigenvalues > rank_tolerance))
     rank_ratio = float(rank / stratum.dimension)
+    is_positive_definite = bool(rank == stratum.dimension)
+
+    # log-determinant: only defined (and reported) for positive-definite metrics.
+    # For singular metrics the feature is set to 0.0; the binary indicator
+    # fisher_is_positive_definite distinguishes this case from a true det = 1
+    # (which would also yield logdet = 0).
+    sign, logdet = np.linalg.slogdet(metric)
+    if is_positive_definite and sign > 0 and np.isfinite(logdet):
+        fisher_logdet = float(logdet)
+    else:
+        fisher_logdet = 0.0
 
     entropy = float(
         -np.sum(probabilities * np.log(probabilities + 1e-300))
-    )
-
-    quadrature_weight = float(
-        stratum.quadrature_weights[index]
     )
 
     features = np.array(
@@ -321,6 +382,7 @@ def geometry_features_at(
             entropy,
             np.log1p(max(trace, 0.0)),
             fisher_logdet,
+            1.0 if is_positive_definite else 0.0,
             np.log1p(max(minimum_eigenvalue, 0.0)),
             np.log1p(max(maximum_eigenvalue, 0.0)),
             rank_ratio,
@@ -1103,7 +1165,7 @@ class DecouplingStepResult:
     metric_scale_ratio_frobenius: Optional[float]
     distance_profile_similarity: Optional[float]
     spearman_rank_correlation: Optional[float]
-    neighborhood_knn_overlap: float
+    neighborhood_knn_overlap: Optional[float]
     knn_has_ties: bool
     mean_pairwise_distance: float
     between_node_variance: float
@@ -1121,7 +1183,7 @@ class DecouplingAuditResult:
     final_scale_ratio_frobenius: Optional[float]
     final_profile_similarity: Optional[float]
     final_spearman_correlation: Optional[float]
-    final_neighborhood_knn_overlap: float
+    final_neighborhood_knn_overlap: Optional[float]
     converged: bool
     iteration_count: int
     provenance: Mapping[str, str]
@@ -1186,13 +1248,15 @@ def _compute_neighborhood_knn_overlap(
     k: int,
     *,
     tie_tol: float = 1e-12,
-) -> Tuple[float, bool]:
+) -> Tuple[Optional[float], bool]:
     """
     Compute local combinatorial neighborhood overlap (k-NN) with tie detection.
-    Strictly requires 1 <= k <= n_nodes - 1.
+    Strictly requires 1 <= k <= n_nodes - 1 when n_nodes > 1.
+    For n_nodes <= 1 the metric is undefined (no neighbours exist);
+    returns (None, False).
     """
     if n_nodes <= 1:
-        return 1.0, False
+        return None, False
 
     if k < 1 or k >= n_nodes:
         raise MetricDecouplingError(
@@ -1384,7 +1448,7 @@ def print_metric_decoupling_audit(result: DecouplingAuditResult) -> None:
     print(
         f"Nodes: {len(result.nodes)} | "
         f"Iterations: {result.iteration_count} | "
-        f"Local Cauchy Convergence: {result.converged}"
+        f"Fixed-Point Stopping Criterion Met: {result.converged}"
     )
     print("Provenance:")
     for key, val in result.provenance.items():
@@ -1400,6 +1464,11 @@ def print_metric_decoupling_audit(result: DecouplingAuditResult) -> None:
         s_fr = f"{s.metric_scale_ratio_frobenius:12.6f}" if s.metric_scale_ratio_frobenius is not None else "   Undefined"
         sim_str = f"{s.distance_profile_similarity:12.6f}" if s.distance_profile_similarity is not None else "   Undefined"
         spear_str = f"{s.spearman_rank_correlation:14.6f}" if s.spearman_rank_correlation is not None else "     Undefined"
+        knn_str = (
+            f"{s.neighborhood_knn_overlap:11.4f}"
+            if s.neighborhood_knn_overlap is not None
+            else "  Undefined"
+        )
         tie_flag = "*" if s.knn_has_ties else " "
         print(
             f"{s.step:4d} | "
@@ -1407,7 +1476,7 @@ def print_metric_decoupling_audit(result: DecouplingAuditResult) -> None:
             f"{s_fr} | "
             f"{sim_str} | "
             f"{spear_str} | "
-            f"{s.neighborhood_knn_overlap:11.4f}{tie_flag} | "
+            f"{knn_str}{tie_flag} | "
             f"{s.mean_pairwise_distance:11.4e} | "
             f"{str(s.is_metric_degenerate):11s} | "
             f"{str(s.is_ordinal_degenerate):12s}"
@@ -1420,19 +1489,29 @@ def print_metric_decoupling_audit(result: DecouplingAuditResult) -> None:
     s_frob_final = f"{result.final_scale_ratio_frobenius:.6e}" if result.final_scale_ratio_frobenius is not None else "Undefined"
     sim_final = f"{result.final_profile_similarity:.6f}" if result.final_profile_similarity is not None else "Undefined"
     spear_final = f"{result.final_spearman_correlation:.6f}" if result.final_spearman_correlation is not None else "Undefined"
+    knn_final = (
+        f"{result.final_neighborhood_knn_overlap:.4f}"
+        if result.final_neighborhood_knn_overlap is not None
+        else "Undefined"
+    )
 
     print(f"Metric Scale Contraction (Mean L1 ratio)        : {s_mean_final}")
     print(f"Metric Scale Contraction (Frobenius L2 ratio)   : {s_frob_final}")
     print(f"Distance Profile Similarity (Normalized)        : {sim_final}")
     print(f"Ordinal Relational Rank Correlation (Spearman)  : {spear_final}")
-    print(f"Combinatorial Neighborhood Overlap (k-NN)       : {result.final_neighborhood_knn_overlap:.4f}")
+    print(f"Combinatorial Neighborhood Overlap (k-NN)       : {knn_final}")
     print("-" * 128)
     print("Methodological Disclaimers:")
     print("1. '*' indicates distance ties detected at the k-NN boundary.")
+    print("   When ties are present the reported k-NN overlap is conditional")
+    print("   on the stable but arbitrary index-based tie-breaking of np.argsort.")
     print("2. Scale (L1) and Scale (Frobenius) measure contraction; they are mathematically distinct.")
     print("3. 'Undefined' strictly indicates mathematical degeneracy without masked default values.")
     print("4. k-NN overlap measures local combinatorial neighborhoods, not persistent homology.")
-    print("5. Local Cauchy convergence verifies an iterative fixed point under frozen parameters.")
+    print("5. 'Fixed-Point Stopping Criterion Met' records only that the relative")
+    print("   change between two successive iterates fell below tolerance; it does")
+    print("   not prove Cauchy convergence of the whole sequence.")
+    print("6. For graphs with N <= 1 the k-NN overlap is undefined (no neighbours exist).")
     print("=" * 128)
 
 
@@ -1655,10 +1734,11 @@ class NodeIdentityResult:
     iteration_budget: int
     mean_self_cosine: float
     minimum_self_cosine: float
-    identity_match_rate: float
+    nearest_initial_recall_rate: float
     mean_pairwise_distance: float
     between_node_variance: float
     converged_at_budget: bool
+    actual_iterations: int
 
 
 def _cosine_similarity_rows(
@@ -1677,10 +1757,19 @@ def _cosine_similarity_rows(
     )
 
 
-def _identity_match_rate(
+def _nearest_initial_recall_rate(
     initial: np.ndarray,
     final: np.ndarray,
 ) -> float:
+    """
+    Non-bijective nearest-neighbour recall rate.
+
+    For each final embedding i, find the initial embedding j that is
+    closest in Euclidean distance.  The rate is the fraction of nodes
+    for which the nearest initial embedding is the node's own initial
+    state (j == i).  Multiple final nodes may collapse onto the same
+    initial attractor; no global bipartite matching is enforced.
+    """
     if initial.shape != final.shape or initial.ndim != 2:
         raise OversmoothingAuditError("Embedding matrices must have matching 2D shapes.")
     distances = np.linalg.norm(final[:, None, :] - initial[None, :, :], axis=2)
@@ -1706,24 +1795,29 @@ def run_node_identity_audit(
     initial = network.initial_embeddings()
     embeddings = initial.copy()
     converged = False
-    for _ in range(iteration_budget):
+    actual_iterations = 0
+
+    for step in range(1, iteration_budget + 1):
         updated = alpha * embeddings + (1.0 - alpha) * network.propagate_once(embeddings)
         change = _retention_relative_change(embeddings, updated)
         embeddings = updated
+        actual_iterations = step
         if change <= tolerance:
             converged = True
+            break
 
     cosine = _cosine_similarity_rows(initial, embeddings)
-    metrics = _information_metrics(embeddings, step=iteration_budget)
+    metrics = _information_metrics(embeddings, step=actual_iterations)
     return NodeIdentityResult(
         alpha=float(alpha),
         iteration_budget=int(iteration_budget),
         mean_self_cosine=float(np.mean(cosine)),
         minimum_self_cosine=float(np.min(cosine)),
-        identity_match_rate=_identity_match_rate(initial, embeddings),
+        nearest_initial_recall_rate=_nearest_initial_recall_rate(initial, embeddings),
         mean_pairwise_distance=float(metrics.mean_pairwise_distance),
         between_node_variance=float(metrics.between_node_variance),
         converged_at_budget=converged,
+        actual_iterations=actual_iterations,
     )
 
 
@@ -1747,18 +1841,28 @@ def run_node_identity_sweep(
 
 
 def print_node_identity_audit(results: Tuple[NodeIdentityResult, ...]) -> None:
-    print("=" * 112)
+    print("=" * 128)
     print("BIOFIELD — NODE IDENTITY PERSISTENCE AUDIT")
-    print("=" * 112)
-    print("alpha | budget | converged | mean self-cos | min self-cos | identity match | pair distance | node variance")
-    print("-" * 112)
+    print("=" * 128)
+    print(
+        "alpha | budget | actual | converged | mean self-cos | min self-cos | "
+        "nearest-init recall | pair distance | node variance"
+    )
+    print("-" * 128)
     for item in results:
         print(
             f"{item.alpha:5.2f} | {item.iteration_budget:6d} | "
+            f"{item.actual_iterations:6d} | "
             f"{str(item.converged_at_budget):9s} | {item.mean_self_cosine:13.6f} | "
-            f"{item.minimum_self_cosine:12.6f} | {item.identity_match_rate:14.3f} | "
+            f"{item.minimum_self_cosine:12.6f} | {item.nearest_initial_recall_rate:18.3f} | "
             f"{item.mean_pairwise_distance:13.6e} | {item.between_node_variance:13.6e}"
         )
+    print("-" * 128)
+    print("Methodological note:")
+    print("  nearest_initial_recall_rate is a non-bijective nearest-neighbour recall.")
+    print("  Several final embeddings may collapse onto the same initial attractor;")
+    print("  no global bipartite matching constraint is imposed.")
+    print("=" * 128)
 
 
 # ============================================================
@@ -2130,7 +2234,7 @@ class TestNodeIdentityAudit(unittest.TestCase):
 
     def test_identity_match_for_unchanged_embeddings(self):
         values = np.eye(3)
-        self.assertEqual(_identity_match_rate(values, values), 1.0)
+        self.assertEqual(_nearest_initial_recall_rate(values, values), 1.0)
 
     def test_identity_sweep_uses_fixed_budgets(self):
         results = run_node_identity_sweep(alphas=(0.0, 0.5), iteration_budgets=(2, 4))
@@ -2140,8 +2244,8 @@ class TestNodeIdentityAudit(unittest.TestCase):
         result = run_node_identity_audit(0.5, 4)
         self.assertTrue(np.isfinite(result.mean_self_cosine))
         self.assertTrue(np.isfinite(result.minimum_self_cosine))
-        self.assertGreaterEqual(result.identity_match_rate, 0.0)
-        self.assertLessEqual(result.identity_match_rate, 1.0)
+        self.assertGreaterEqual(result.nearest_initial_recall_rate, 0.0)
+        self.assertLessEqual(result.nearest_initial_recall_rate, 1.0)
 
     def test_invalid_identity_budget_rejected(self):
         with self.assertRaises(OversmoothingAuditError):
@@ -2150,6 +2254,13 @@ class TestNodeIdentityAudit(unittest.TestCase):
     def test_invalid_identity_alpha_rejected(self):
         with self.assertRaises(OversmoothingAuditError):
             run_node_identity_audit(1.0, 4)
+
+    def test_early_break_records_actual_iterations(self):
+        # With a very loose tolerance the loop should stop on the first step
+        result = run_node_identity_audit(0.0, 64, tolerance=10.0)
+        self.assertTrue(result.converged_at_budget)
+        self.assertLessEqual(result.actual_iterations, 64)
+        self.assertEqual(result.actual_iterations, 1)
 
 
 class TestMetricDecouplingAudit(unittest.TestCase):
@@ -2209,6 +2320,13 @@ class TestMetricDecouplingAudit(unittest.TestCase):
         d_mat = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0]])
         overlap, has_ties = _compute_neighborhood_knn_overlap(d_mat, d_mat, 3, k=1)
         self.assertTrue(has_ties)
+        self.assertIsNotNone(overlap)
+
+    def test_single_node_knn_returns_none(self):
+        d_mat = np.array([[0.0]])
+        overlap, has_ties = _compute_neighborhood_knn_overlap(d_mat, d_mat, 1, k=1)
+        self.assertIsNone(overlap)
+        self.assertFalse(has_ties)
 
     def test_invalid_k_neighbors_raises(self):
         d_mat = np.eye(3)
@@ -2426,3 +2544,54 @@ def main() -> None:
             max_iterations=args.iterations,
             tolerance=args.tolerance,
         )
+        print_retention_audit(results)
+        return
+
+    if args.identity_audit:
+        budget_half = max(1, args.iterations // 2)
+        budgets = (budget_half, args.iterations) if budget_half != args.iterations else (args.iterations,)
+        results = run_node_identity_sweep(
+            iteration_budgets=budgets,
+            tolerance=args.tolerance,
+        )
+        print_node_identity_audit(results)
+        return
+
+    # Default path: synthetic demo (also triggered by --demo)
+    result = synthetic_demo()
+
+    print("=" * 68)
+    print("BIOFIELD — RELATIONAL GRAPH NEURAL NETWORK")
+    print("=" * 68)
+
+    print(f"Nodes: {len(result.nodes)}")
+    print(f"Iterations: {result.iteration_count}")
+    print(f"Converged: {result.converged}")
+    print(f"Tolerance: {result.tolerance:.3e}")
+
+    if result.convergence_history:
+        print(
+            "Final relative variation: "
+            f"{result.convergence_history[-1]:.12g}"
+        )
+
+    print("\nNode embedding dimensions:")
+
+    for node, embedding in result.embeddings.items():
+        print(
+            f"  {node}: {embedding.shape[0]}"
+        )
+
+    print("\nProvenance:")
+    for k, v in module_provenance().items():
+        print(f"  {k}: {v}")
+
+    print("\nNote:")
+    print(
+        "Synthetic propagation only. Parameters are initialized, "
+        "not trained. No biological inference is performed."
+    )
+
+
+if __name__ == "__main__":
+    main()
