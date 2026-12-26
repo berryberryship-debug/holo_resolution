@@ -83,14 +83,19 @@ import unittest
 # ============================================================
 # 0. ROBUST IMPORT HANDLING & PROVENANCE TRACKING
 # ============================================================
+#
+# Principle:
+# - If the module is truly absent (find_spec is None) → internal fallback.
+# - If the module exists but fails to load (internal dependency error, etc.)
+#   → the exception propagates; it is never treated as mere absence.
 
-try:
-    from biofield_integrated_relational_engine import (  # type: ignore
-        WeightedGraph,
-        RelationalState,
-    )
-    _EXTERNAL_RELATIONAL_ENGINE_AVAILABLE = True
-except ImportError:
+import importlib.util
+
+_spec_relational = importlib.util.find_spec(
+    "biofield_integrated_relational_engine"
+)
+
+if _spec_relational is None:
     _EXTERNAL_RELATIONAL_ENGINE_AVAILABLE = False
 
     @dataclass(frozen=True)
@@ -107,16 +112,20 @@ except ImportError:
         @property
         def nodes(self) -> Tuple[str, ...]:
             return tuple(sorted(self.adjacency.keys()))
-
-
-try:
-    from biofield_stratified_information_geometry import (  # type: ignore
-        StatisticalStratum,
-        make_synthetic_stratum_1d,
-        make_synthetic_stratum_2d,
+else:
+    # Module is present: any internal failure must surface.
+    from biofield_integrated_relational_engine import (  # type: ignore
+        WeightedGraph,
+        RelationalState,
     )
-    _EXTERNAL_STRATIFIED_GEOMETRY_AVAILABLE = True
-except ImportError:
+    _EXTERNAL_RELATIONAL_ENGINE_AVAILABLE = True
+
+
+_spec_geometry = importlib.util.find_spec(
+    "biofield_stratified_information_geometry"
+)
+
+if _spec_geometry is None:
     _EXTERNAL_STRATIFIED_GEOMETRY_AVAILABLE = False
 
     @dataclass(frozen=True)
@@ -219,6 +228,14 @@ except ImportError:
             quadrature_weights=weights,
             _metric_tensor=metrics,
         )
+else:
+    # Module is present: any internal failure must surface.
+    from biofield_stratified_information_geometry import (  # type: ignore
+        StatisticalStratum,
+        make_synthetic_stratum_1d,
+        make_synthetic_stratum_2d,
+    )
+    _EXTERNAL_STRATIFIED_GEOMETRY_AVAILABLE = True
 
 
 def module_provenance() -> Dict[str, str]:
@@ -274,6 +291,75 @@ RELATIONAL_FEATURE_NAMES = (
 )
 
 
+def _validate_stratum_structure(stratum: StatisticalStratum) -> None:
+    """
+    Global structural validation of a StatisticalStratum.
+
+    Must be called before any index access.  Validates array shapes and
+    basic numeric constraints that do not depend on a specific sample index.
+    Uses only the public interface already exposed by StatisticalStratum
+    (coordinates, probabilities, quadrature_weights, metric_at, dimension,
+    sample_count); does not assume private field names beyond what the
+    existing interface already relies on.
+    """
+    if not isinstance(stratum.sample_count, (int, np.integer)) or stratum.sample_count < 1:
+        raise GNNError("sample_count must be a positive integer.")
+
+    if not isinstance(stratum.dimension, (int, np.integer)) or stratum.dimension < 1:
+        raise GNNError("dimension must be a positive integer.")
+
+    coords = np.asarray(stratum.coordinates)
+    if coords.ndim != 2 or coords.shape != (stratum.sample_count, stratum.dimension):
+        raise GNNError(
+            f"coordinates shape {coords.shape} is inconsistent with "
+            f"(sample_count={stratum.sample_count}, dimension={stratum.dimension})."
+        )
+    if not np.all(np.isfinite(coords)):
+        raise GNNError("coordinates contain non-finite values.")
+
+    probs = np.asarray(stratum.probabilities)
+    if probs.ndim != 2 or probs.shape[0] != stratum.sample_count:
+        raise GNNError(
+            f"probabilities shape {probs.shape} is inconsistent with "
+            f"sample_count={stratum.sample_count}."
+        )
+    if probs.shape[1] < 1:
+        raise GNNError("probabilities must have at least one category.")
+    if not np.all(np.isfinite(probs)):
+        raise GNNError("probabilities contain non-finite values.")
+    if np.any(probs < 0.0):
+        raise GNNError("probabilities must be non-negative.")
+    row_sums = np.sum(probs, axis=1)
+    if not np.all(np.isfinite(row_sums)) or np.any(np.abs(row_sums - 1.0) > 1e-6):
+        raise GNNError("probability rows are not normalised to 1.")
+
+    weights = np.asarray(stratum.quadrature_weights)
+    if weights.ndim != 1 or weights.shape[0] != stratum.sample_count:
+        raise GNNError(
+            f"quadrature_weights shape {weights.shape} is inconsistent with "
+            f"sample_count={stratum.sample_count}."
+        )
+    if not np.all(np.isfinite(weights)):
+        raise GNNError("quadrature_weights contain non-finite values.")
+    if np.any(weights < 0.0):
+        raise GNNError("quadrature_weights must be non-negative.")
+
+    # Validate the global Fisher metric tensor structure.
+    expected_metric_shape = (
+        stratum.dimension,
+        stratum.dimension,
+    )
+
+    for index in range(stratum.sample_count):
+        metric = np.asarray(stratum.metric_at(index))
+
+        if metric.shape != expected_metric_shape:
+            raise GNNError(
+                f"Metric tensor at sample {index} has shape "
+                f"{metric.shape}; expected {expected_metric_shape}."
+            )
+
+
 def geometry_features_at(
     stratum: StatisticalStratum,
     sample_index: int,
@@ -281,51 +367,31 @@ def geometry_features_at(
     """
     Extract geometric features at a single sample of a StatisticalStratum.
 
-    Performs explicit structural validation of the stratum data before
-    feature computation.  This is required because an external module may
-    supply the stratum; invalid geometry must not silently produce
-    numerically plausible but statistically meaningless features.
+    Performs global structural validation of the stratum, then per-sample
+    validation of the Fisher metric, before feature computation.  Required
+    because an external module may supply the stratum; invalid geometry must
+    not silently produce numerically plausible but statistically meaningless
+    features.
     """
+    # Global structural checks first (before any index access).
+    _validate_stratum_structure(stratum)
+
+    if (
+        isinstance(sample_index, (bool, np.bool_))
+        or not isinstance(sample_index, (int, np.integer))
+    ):
+        raise GNNError("sample_index must be an integer.")
+
     index = int(sample_index)
 
     if index < 0 or index >= stratum.sample_count:
         raise GNNError("Sample index is outside the stratum.")
 
-    if stratum.dimension < 1:
-        raise GNNError("Stratum dimension must be positive.")
-
-    # --- coordinate validation ---
     coordinates = np.asarray(stratum.coordinates[index], dtype=float)
-    if coordinates.ndim != 1 or coordinates.size != stratum.dimension:
-        raise GNNError(
-            f"Coordinate vector shape {coordinates.shape} is inconsistent "
-            f"with stratum dimension {stratum.dimension}."
-        )
-    if not np.all(np.isfinite(coordinates)):
-        raise GNNError("Coordinates contain non-finite values.")
-
-    # --- probability validation ---
     probabilities = np.asarray(stratum.probabilities[index], dtype=float)
-    if probabilities.ndim != 1 or probabilities.size < 1:
-        raise GNNError("Probability vector must be a non-empty 1-D array.")
-    if not np.all(np.isfinite(probabilities)):
-        raise GNNError("Probabilities contain non-finite values.")
-    if np.any(probabilities < 0.0):
-        raise GNNError("Probabilities must be non-negative.")
-    prob_sum = float(np.sum(probabilities))
-    if not np.isfinite(prob_sum) or abs(prob_sum - 1.0) > 1e-6:
-        raise GNNError(
-            f"Probabilities are not normalised (sum = {prob_sum})."
-        )
-
-    # --- quadrature weight validation ---
     quadrature_weight = float(stratum.quadrature_weights[index])
-    if not np.isfinite(quadrature_weight) or quadrature_weight < 0.0:
-        raise GNNError(
-            "Quadrature weight must be finite and non-negative."
-        )
 
-    # --- Fisher metric validation ---
+    # --- Fisher metric (accessed only through the public metric_at interface) ---
     metric = np.asarray(stratum.metric_at(index), dtype=float)
     expected_shape = (stratum.dimension, stratum.dimension)
     if metric.shape != expected_shape:
@@ -336,38 +402,56 @@ def geometry_features_at(
     if not np.all(np.isfinite(metric)):
         raise GNNError("Metric tensor contains non-finite values.")
 
-    # Symmetry (up to numerical tolerance)
-    if not np.allclose(metric, metric.T, rtol=1e-8, atol=1e-10):
+    # Scale-relative symmetry check
+    symmetry_error = float(
+        np.linalg.norm(metric - metric.T, ord="fro")
+    )
+    metric_scale = float(
+        np.linalg.norm(metric, ord="fro")
+    )
+
+    symmetry_tolerance = (
+        1e-8 * metric_scale
+        if metric_scale > 0.0
+        else 0.0
+    )
+
+    if symmetry_error > symmetry_tolerance:
         raise GNNError("Fisher metric tensor is not symmetric.")
 
     eigenvalues = np.linalg.eigvalsh(metric)
 
-    # Positive semi-definiteness: all eigenvalues >= -tol
-    psd_tol = 1e-10 * max(float(np.max(np.abs(eigenvalues))), 1.0)
-    if np.any(eigenvalues < -psd_tol):
+    # Relative spectral tolerance (no absolute floor of 1.0).
+    spectral_scale = float(np.max(np.abs(eigenvalues)))
+    if spectral_scale == 0.0:
+        psd_tol = 0.0
+        rank_tolerance = 0.0
+    else:
+        psd_tol = 1e-10 * spectral_scale
+        rank_tolerance = 1e-10 * spectral_scale
+
+    has_negative_eigenvalue = bool(np.any(eigenvalues < -psd_tol))
+    fisher_is_positive_semidefinite = bool(not has_negative_eigenvalue)
+    fisher_is_positive_definite = bool(np.all(eigenvalues > psd_tol))
+
+    if not fisher_is_positive_semidefinite:
         raise GNNError(
-            "Fisher metric tensor is not positive semi-definite."
+            "Fisher metric tensor is not positive semi-definite "
+            "(significant negative eigenvalue detected)."
         )
+
+    effective_rank = int(np.count_nonzero(eigenvalues > rank_tolerance))
+    rank_ratio = float(effective_rank / stratum.dimension)
 
     trace = float(np.trace(metric))
     minimum_eigenvalue = float(np.min(eigenvalues))
     maximum_eigenvalue = float(np.max(eigenvalues))
 
-    # Rank and positive-definiteness
-    rank_tolerance = 1e-10 * max(
-        float(np.max(np.abs(eigenvalues))),
-        1.0,
-    )
-    rank = int(np.sum(eigenvalues > rank_tolerance))
-    rank_ratio = float(rank / stratum.dimension)
-    is_positive_definite = bool(rank == stratum.dimension)
-
-    # log-determinant: only defined (and reported) for positive-definite metrics.
-    # For singular metrics the feature is set to 0.0; the binary indicator
-    # fisher_is_positive_definite distinguishes this case from a true det = 1
-    # (which would also yield logdet = 0).
+    # log-determinant: only defined for strictly positive-definite metrics.
+    # For singular (but PSD) metrics the feature is 0.0; the binary indicator
+    # fisher_is_positive_definite distinguishes this from a true det = 1.
     sign, logdet = np.linalg.slogdet(metric)
-    if is_positive_definite and sign > 0 and np.isfinite(logdet):
+    if fisher_is_positive_definite and sign > 0 and np.isfinite(logdet):
         fisher_logdet = float(logdet)
     else:
         fisher_logdet = 0.0
@@ -382,7 +466,7 @@ def geometry_features_at(
             entropy,
             np.log1p(max(trace, 0.0)),
             fisher_logdet,
-            1.0 if is_positive_definite else 0.0,
+            1.0 if fisher_is_positive_definite else 0.0,
             np.log1p(max(minimum_eigenvalue, 0.0)),
             np.log1p(max(maximum_eigenvalue, 0.0)),
             rank_ratio,
@@ -446,7 +530,9 @@ def assemble_node_features(
             )
 
         stratum = strata_by_node[node]
-        sample_index = int(indices.get(node, 0))
+        # Pass the index unmodified so geometry_features_at can reject
+        # non-integer values (floats, bools) instead of silent truncation.
+        sample_index = indices.get(node, 0)
 
         geometry = geometry_features_at(
             stratum,
@@ -545,6 +631,12 @@ def make_graph_feature_matrix(
             "All node feature vectors must have equal dimensions."
         )
 
+    for node, row in zip(nodes, rows):
+        if not np.all(np.isfinite(row)):
+            raise GNNError(
+                f"Node feature vector for {node!r} contains non-finite values."
+            )
+
     matrix = np.stack(rows, axis=0)
 
     return GraphFeatureMatrix(
@@ -568,6 +660,16 @@ def normalized_adjacency(
         node: i
         for i, node in enumerate(ordered_nodes)
     }
+
+    # Reject adjacency sources that are not members of the node set.
+    unknown_sources = [
+        source for source in graph.adjacency
+        if source not in index
+    ]
+    if unknown_sources:
+        raise GNNError(
+            f"Adjacency sources not in node set: {unknown_sources}."
+        )
 
     adjacency = np.zeros(
         (len(ordered_nodes), len(ordered_nodes)),
@@ -1209,11 +1311,20 @@ def _compute_spearman_correlation(
 ) -> Optional[float]:
     """
     Compute Spearman rank correlation between two vectors.
-    Returns None if either vector exhibits ordinal degeneracy (zero variance).
+
+    Returns None under either form of ordinal degeneracy:
+    - value degeneracy: the raw distance vector has near-zero variance;
+    - rank degeneracy: after average-rank tie handling, the rank vector
+      itself has near-zero variance (e.g. all values identical after ranking).
+
+    These two checks are sequential and independent: a non-degenerate
+    value vector can still produce a degenerate rank vector when heavy
+    tying collapses the rank spectrum.
     """
     if u.size < 2 or v.size < 2 or u.size != v.size:
         return None
 
+    # Value-level ordinal degeneracy
     if np.std(u) < degeneracy_tol or np.std(v) < degeneracy_tol:
         return None
 
@@ -1231,6 +1342,7 @@ def _compute_spearman_correlation(
     rank_u = _rankdata(u)
     rank_v = _rankdata(v)
 
+    # Rank-level ordinal degeneracy (after average-rank tie handling)
     std_u = np.std(rank_u)
     std_v = np.std(rank_v)
 
