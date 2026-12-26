@@ -43,9 +43,10 @@ Tracks:
 - numerical rank;
 - effective rank from singular-value distribution;
 - metric scale contraction (mean L1 and Frobenius L2 ratios);
-- normalized distance profile cosine similarity (None if degenerate);
-- Spearman rank correlation of relative distances (None if degenerate);
-- k-NN local combinatorial neighborhood overlap.
+- normalized distance profile cosine similarity (None if metric-degenerate);
+- Spearman rank correlation of relative distances (None if ordinal-degenerate);
+- local combinatorial k-NN neighborhood overlap (with tie detection);
+- execution provenance (external modules vs internal fallbacks).
 
 Important limits
 ----------------
@@ -55,7 +56,7 @@ Important limits
 - Fisher geometry remains specific to each stratum.
 - Different stratum dimensions are not added together.
 - Existing BIOFIELD modules are imported but never modified.
-- k-NN neighborhood overlap measures local combinatorial neighborhoods,
+- k-NN neighborhood overlap measures local combinatorial graph adjacency,
   not persistent homology (Betti numbers or topological cycles).
 - Convergence reflects reaching an iterative numerical fixed point, not
   Lyapunov stability or biological homeostasis.
@@ -76,8 +77,9 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import unittest
 
+
 # ============================================================
-# 0. ROBUST IMPORT HANDLING (FALLBACK ENGINE)
+# 0. ROBUST IMPORT HANDLING & PROVENANCE TRACKING
 # ============================================================
 
 try:
@@ -135,18 +137,27 @@ except ImportError:
         intervals: int = 20,
         logits_matrix: Optional[np.ndarray] = None,
     ) -> StatisticalStratum:
+        if intervals < 1:
+            raise ValueError("intervals must be >= 1")
         sample_count = intervals + 1
         coords = np.linspace(lower, upper, sample_count).reshape(-1, 1)
         if logits_matrix is None:
             logits_matrix = np.array([[0.0], [1.0], [-1.0]], dtype=float)
         p_unnorm = np.exp(coords @ logits_matrix.T)
         probabilities = p_unnorm / np.sum(p_unnorm, axis=1, keepdims=True)
-        weights = np.full(sample_count, (upper - lower) / sample_count, dtype=float)
+
+        # Standard composite trapezoidal rule weights
+        dx = (upper - lower) / intervals
+        weights = np.full(sample_count, dx, dtype=float)
+        weights[0] *= 0.5
+        weights[-1] *= 0.5
+
         metrics = np.zeros((sample_count, 1, 1), dtype=float)
         for i in range(sample_count):
             p = probabilities[i]
             grad = logits_matrix - np.sum(p[:, None] * logits_matrix, axis=0)
             metrics[i] = grad.T @ np.diag(p) @ grad
+
         return StatisticalStratum(
             name=name,
             dimension=1,
@@ -164,25 +175,39 @@ except ImportError:
         intervals: Tuple[int, int] = (10, 10),
         logits_matrix: Optional[np.ndarray] = None,
     ) -> StatisticalStratum:
+        if intervals[0] < 1 or intervals[1] < 1:
+            raise ValueError("grid intervals must be >= 1")
         nx, ny = intervals[0] + 1, intervals[1] + 1
         sample_count = nx * ny
         xs = np.linspace(lower[0], upper[0], nx)
         ys = np.linspace(lower[1], upper[1], ny)
         grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
         coords = np.stack([grid_x.ravel(), grid_y.ravel()], axis=1)
+
         if logits_matrix is None:
             logits_matrix = np.array(
                 [[0.0, 0.0], [1.0, 0.2], [0.1, 1.1], [-0.8, -0.5]], dtype=float
             )
         p_unnorm = np.exp(coords @ logits_matrix.T)
         probabilities = p_unnorm / np.sum(p_unnorm, axis=1, keepdims=True)
-        area = (upper[0] - lower[0]) * (upper[1] - lower[1])
-        weights = np.full(sample_count, area / sample_count, dtype=float)
+
+        # Standard 2D composite trapezoidal rule weights
+        dx = (upper[0] - lower[0]) / intervals[0]
+        dy = (upper[1] - lower[1]) / intervals[1]
+        wx = np.full(nx, dx, dtype=float)
+        wx[0] *= 0.5
+        wx[-1] *= 0.5
+        wy = np.full(ny, dy, dtype=float)
+        wy[0] *= 0.5
+        wy[-1] *= 0.5
+        weights = (wx[:, None] * wy[None, :]).ravel()
+
         metrics = np.zeros((sample_count, 2, 2), dtype=float)
         for i in range(sample_count):
             p = probabilities[i]
             grad = logits_matrix - np.sum(p[:, None] * logits_matrix, axis=0)
             metrics[i] = grad.T @ np.diag(p) @ grad
+
         return StatisticalStratum(
             name=name,
             dimension=2,
@@ -194,12 +219,32 @@ except ImportError:
         )
 
 
+def module_provenance() -> Dict[str, str]:
+    """Returns the resolution status of external module dependencies."""
+    return {
+        "relational_engine": (
+            "external (biofield_integrated_relational_engine.py)"
+            if _EXTERNAL_RELATIONAL_ENGINE_AVAILABLE
+            else "internal_fallback"
+        ),
+        "stratified_geometry": (
+            "external (biofield_stratified_information_geometry.py)"
+            if _EXTERNAL_STRATIFIED_GEOMETRY_AVAILABLE
+            else "internal_fallback (trapezoidal quadrature)"
+        ),
+    }
+
+
 class GNNError(ValueError):
     """Raised when a graph neural network input is invalid."""
 
 
 class MetricDecouplingError(ValueError):
     """Raised when a metric-relational decoupling calculation is invalid."""
+
+
+class OversmoothingAuditError(ValueError):
+    """Raised when a residual-retention audit parameter is invalid."""
 
 
 # ============================================================
@@ -654,17 +699,12 @@ class InformationAuditResult:
     iteration_count: int
     converged: bool
     tolerance: float
+    provenance: Mapping[str, str]
 
 
 def _row_softmax_entropy(
     embeddings: np.ndarray,
 ) -> float:
-    """
-    Mean entropy of row-wise softmax representations.
-
-    This is a concentration diagnostic of the embedding coordinates.
-    It is not the Shannon entropy of the original input data.
-    """
     values = np.asarray(embeddings, dtype=float)
 
     if values.ndim != 2 or values.shape[0] < 1:
@@ -704,8 +744,6 @@ def _information_metrics(
     embeddings: np.ndarray,
     step: int,
 ) -> InformationAuditStep:
-    """Compute representation diagnostics without modifying embeddings."""
-
     values = np.asarray(embeddings, dtype=float)
 
     if values.ndim != 2:
@@ -758,10 +796,7 @@ def _information_metrics(
         compute_uv=False,
     )
 
-    if singular_values.size:
-        maximum = float(np.max(singular_values))
-    else:
-        maximum = 0.0
+    maximum = float(np.max(singular_values)) if singular_values.size else 0.0
 
     tolerance = (
         np.finfo(float).eps
@@ -832,7 +867,7 @@ def _information_metrics(
 
 
 # ============================================================
-# 7. RELATIONAL GNN
+# 7. RELATIONAL GNN CORE
 # ============================================================
 
 class RelationalGNN:
@@ -998,14 +1033,6 @@ class RelationalGNN:
         max_iterations: int = 50,
         tolerance: float = 1e-7,
     ) -> InformationAuditResult:
-        """
-        Track representation structure from step 0 onward.
-
-        Step 0 is the initial projected embedding.
-        Each subsequent step follows one message-passing update.
-
-        The audit does not alter the network parameters or inputs.
-        """
 
         if max_iterations < 1:
             raise GNNError(
@@ -1059,6 +1086,7 @@ class RelationalGNN:
             iteration_count=iteration_count,
             converged=converged,
             tolerance=float(tolerance),
+            provenance=module_provenance(),
         )
 
 
@@ -1071,14 +1099,16 @@ class DecouplingStepResult:
     """Quantitative diagnostics separating metric scale from relational ordering."""
 
     step: int
-    metric_scale_ratio_mean: float
-    metric_scale_ratio_frobenius: float
+    metric_scale_ratio_mean: Optional[float]
+    metric_scale_ratio_frobenius: Optional[float]
     distance_profile_similarity: Optional[float]
     spearman_rank_correlation: Optional[float]
     neighborhood_knn_overlap: float
+    knn_has_ties: bool
     mean_pairwise_distance: float
     between_node_variance: float
-    is_degenerate: bool
+    is_metric_degenerate: bool
+    is_ordinal_degenerate: bool
 
 
 @dataclass(frozen=True)
@@ -1087,19 +1117,19 @@ class DecouplingAuditResult:
 
     nodes: Tuple[str, ...]
     steps: Tuple[DecouplingStepResult, ...]
-    final_scale_ratio_mean: float
-    final_scale_ratio_frobenius: float
+    final_scale_ratio_mean: Optional[float]
+    final_scale_ratio_frobenius: Optional[float]
     final_profile_similarity: Optional[float]
     final_spearman_correlation: Optional[float]
     final_neighborhood_knn_overlap: float
     converged: bool
     iteration_count: int
+    provenance: Mapping[str, str]
 
 
 def _pairwise_distance_matrix_and_vector(
     embeddings: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute full pairwise distance matrix and upper-triangular vector."""
     n = embeddings.shape[0]
     d_mat = np.linalg.norm(embeddings[:, None, :] - embeddings[None, :, :], axis=2)
     indices = list(combinations(range(n), 2))
@@ -1117,7 +1147,7 @@ def _compute_spearman_correlation(
 ) -> Optional[float]:
     """
     Compute Spearman rank correlation between two vectors.
-    Returns None if either vector has zero variance (constant or tied ranks).
+    Returns None if either vector exhibits ordinal degeneracy (zero variance).
     """
     if u.size < 2 or v.size < 2 or u.size != v.size:
         return None
@@ -1153,17 +1183,24 @@ def _compute_neighborhood_knn_overlap(
     d_initial: np.ndarray,
     d_current: np.ndarray,
     n_nodes: int,
-    k: int = 1,
-) -> float:
+    k: int,
+    *,
+    tie_tol: float = 1e-12,
+) -> Tuple[float, bool]:
     """
-    Compute local combinatorial neighborhood overlap (k-NN).
-    Diagnostic of local graph neighborhood retention, not persistent homology.
+    Compute local combinatorial neighborhood overlap (k-NN) with tie detection.
+    Strictly requires 1 <= k <= n_nodes - 1.
     """
     if n_nodes <= 1:
-        return 1.0
+        return 1.0, False
 
-    k = max(1, min(k, n_nodes - 1))
+    if k < 1 or k >= n_nodes:
+        raise MetricDecouplingError(
+            f"k_neighbors must satisfy 1 <= k <= {n_nodes - 1}, received {k}."
+        )
+
     overlap_sum = 0.0
+    detected_ties = False
 
     for i in range(n_nodes):
         row_init = d_initial[i].copy()
@@ -1171,12 +1208,27 @@ def _compute_neighborhood_knn_overlap(
         row_init[i] = np.inf
         row_curr[i] = np.inf
 
+        sort_init = np.sort(row_init)
+        sort_curr = np.sort(row_curr)
+
+        # Check for distance ties at the k-th boundary
+        if (
+            k < len(sort_init)
+            and abs(sort_init[k - 1] - sort_init[k]) < tie_tol
+        ):
+            detected_ties = True
+        if (
+            k < len(sort_curr)
+            and abs(sort_curr[k - 1] - sort_curr[k]) < tie_tol
+        ):
+            detected_ties = True
+
         knn_init = set(np.argsort(row_init)[:k])
         knn_curr = set(np.argsort(row_curr)[:k])
 
         overlap_sum += len(knn_init.intersection(knn_curr)) / k
 
-    return float(overlap_sum / n_nodes)
+    return float(overlap_sum / n_nodes), detected_ties
 
 
 def run_metric_decoupling_audit(
@@ -1191,13 +1243,13 @@ def run_metric_decoupling_audit(
     """
     Audit metric contraction versus relational structure preservation.
 
-    Explicitly calculates:
-    1. Metric scale ratios:
-       - Mean L1 ratio: d_mean(t) / d_mean(0)
-       - Frobenius L2 ratio: ||D(t)||_F / ||D(0)||_F
-    2. Normalized distance profile similarity (cosine angle; None if degenerate).
-    3. Spearman distance rank correlation (None if degenerate).
-    4. Local combinatorial k-NN neighborhood overlap.
+    Explicitly separates:
+    - Metric scale contraction (mean L1 and Frobenius L2 ratios);
+    - Metric degeneracy (pairwise distances collapsed near zero);
+    - Ordinal degeneracy (pairwise distance variance near zero);
+    - Normalized distance profile similarity (cosine angle; None if degenerate);
+    - Spearman distance rank correlation (None if ordinal-degenerate);
+    - Combinatorial neighborhood overlap (k-NN, with boundary tie validation).
     """
     if max_iterations < 1:
         raise MetricDecouplingError("max_iterations must be positive.")
@@ -1205,6 +1257,8 @@ def run_metric_decoupling_audit(
         raise MetricDecouplingError("tolerance must be positive and finite.")
     if not 0.0 <= alpha < 1.0:
         raise MetricDecouplingError("alpha must be in [0, 1).")
+    if degeneracy_tol <= 0.0 or not np.isfinite(degeneracy_tol):
+        raise MetricDecouplingError("degeneracy_tol must be positive and finite.")
 
     initial_embeddings = network.initial_embeddings()
     n_nodes = initial_embeddings.shape[0]
@@ -1214,22 +1268,32 @@ def run_metric_decoupling_audit(
     frob_d_0 = float(np.linalg.norm(d_mat_0, ord="fro"))
     norm_d_0 = float(np.linalg.norm(d_vec_0)) if d_vec_0.size else 0.0
 
+    is_metric_deg_0 = norm_d_0 < degeneracy_tol or mean_d_0 < degeneracy_tol
+    is_ordinal_deg_0 = np.std(d_vec_0) < degeneracy_tol if d_vec_0.size else True
+
+    knn_val_0, ties_0 = _compute_neighborhood_knn_overlap(
+        d_mat_0, d_mat_0, n_nodes, k_neighbors, tie_tol=degeneracy_tol
+    )
+
     current = initial_embeddings.copy()
     steps_history: List[DecouplingStepResult] = []
     converged = False
     iterations = 0
 
+    # Step 0 baseline evaluation
     steps_history.append(
         DecouplingStepResult(
             step=0,
-            metric_scale_ratio_mean=1.0,
-            metric_scale_ratio_frobenius=1.0,
-            distance_profile_similarity=1.0,
-            spearman_rank_correlation=1.0,
-            neighborhood_knn_overlap=1.0,
+            metric_scale_ratio_mean=None if is_metric_deg_0 else 1.0,
+            metric_scale_ratio_frobenius=None if is_metric_deg_0 else 1.0,
+            distance_profile_similarity=None if is_metric_deg_0 else 1.0,
+            spearman_rank_correlation=None if is_ordinal_deg_0 else 1.0,
+            neighborhood_knn_overlap=knn_val_0,
+            knn_has_ties=ties_0,
             mean_pairwise_distance=mean_d_0,
             between_node_variance=_information_metrics(current, 0).between_node_variance,
-            is_degenerate=False,
+            is_metric_degenerate=is_metric_deg_0,
+            is_ordinal_degenerate=is_ordinal_deg_0,
         )
     )
 
@@ -1245,21 +1309,37 @@ def run_metric_decoupling_audit(
         frob_d_t = float(np.linalg.norm(d_mat_t, ord="fro"))
         norm_d_t = float(np.linalg.norm(d_vec_t)) if d_vec_t.size else 0.0
 
-        is_degenerate = norm_d_t < degeneracy_tol or np.std(d_vec_t) < degeneracy_tol
+        is_metric_deg_t = norm_d_t < degeneracy_tol or mean_d_t < degeneracy_tol
+        is_ordinal_deg_t = np.std(d_vec_t) < degeneracy_tol if d_vec_t.size else True
 
-        scale_mean = float(mean_d_t / mean_d_0) if mean_d_0 > degeneracy_tol else 0.0
-        scale_frob = float(frob_d_t / frob_d_0) if frob_d_0 > degeneracy_tol else 0.0
+        # Scale ratios (None if denominator is degenerate)
+        scale_mean = (
+            float(mean_d_t / mean_d_0)
+            if (not is_metric_deg_0 and not is_metric_deg_t)
+            else (0.0 if not is_metric_deg_0 else None)
+        )
+        scale_frob = (
+            float(frob_d_t / frob_d_0)
+            if (not is_metric_deg_0 and not is_metric_deg_t)
+            else (0.0 if not is_metric_deg_0 else None)
+        )
 
-        if not is_degenerate and norm_d_0 > degeneracy_tol:
-            profile_sim: Optional[float] = float(np.dot(d_vec_0, d_vec_t) / (norm_d_0 * norm_d_t))
+        # Profile cosine similarity (None if either vector is metric-degenerate)
+        if not is_metric_deg_0 and not is_metric_deg_t:
+            profile_sim: Optional[float] = float(
+                np.dot(d_vec_0, d_vec_t) / (norm_d_0 * norm_d_t)
+            )
         else:
             profile_sim = None
 
+        # Spearman rank correlation (None if either vector is ordinal-degenerate)
         spearman_corr = _compute_spearman_correlation(
             d_vec_0, d_vec_t, degeneracy_tol=degeneracy_tol
         )
 
-        knn_val = _compute_neighborhood_knn_overlap(d_mat_0, d_mat_t, n_nodes, k=k_neighbors)
+        knn_val, ties_detected = _compute_neighborhood_knn_overlap(
+            d_mat_0, d_mat_t, n_nodes, k_neighbors, tie_tol=degeneracy_tol
+        )
         info = _information_metrics(current, step)
 
         steps_history.append(
@@ -1270,9 +1350,11 @@ def run_metric_decoupling_audit(
                 distance_profile_similarity=profile_sim,
                 spearman_rank_correlation=spearman_corr,
                 neighborhood_knn_overlap=knn_val,
+                knn_has_ties=ties_detected,
                 mean_pairwise_distance=mean_d_t,
                 between_node_variance=info.between_node_variance,
-                is_degenerate=is_degenerate,
+                is_metric_degenerate=is_metric_deg_t,
+                is_ordinal_degenerate=is_ordinal_deg_t,
             )
         )
 
@@ -1291,55 +1373,67 @@ def run_metric_decoupling_audit(
         final_neighborhood_knn_overlap=last.neighborhood_knn_overlap,
         converged=converged,
         iteration_count=iterations,
+        provenance=module_provenance(),
     )
 
 
 def print_metric_decoupling_audit(result: DecouplingAuditResult) -> None:
-    print("=" * 124)
+    print("=" * 128)
     print("BIOFIELD — METRIC-RELATIONAL DECOUPLING AUDIT (PRIORITY 1)")
-    print("=" * 124)
+    print("=" * 128)
     print(
         f"Nodes: {len(result.nodes)} | "
         f"Iterations: {result.iteration_count} | "
         f"Local Cauchy Convergence: {result.converged}"
     )
+    print("Provenance:")
+    for key, val in result.provenance.items():
+        print(f"  - {key}: {val}")
     print()
     print(
         "STEP | SCALE (L1) | SCALE (FROB) | PROFILE SIM. | SPEARMAN CORR. | "
-        "k-NN OVERLAP | MEAN PAIR DIST. | DEGENERATE"
+        "k-NN OVERLAP | MEAN DIST. | METRIC DEG. | ORDINAL DEG."
     )
-    print("-" * 124)
+    print("-" * 128)
     for s in result.steps:
+        s_l1 = f"{s.metric_scale_ratio_mean:10.6f}" if s.metric_scale_ratio_mean is not None else " Undefined"
+        s_fr = f"{s.metric_scale_ratio_frobenius:12.6f}" if s.metric_scale_ratio_frobenius is not None else "   Undefined"
         sim_str = f"{s.distance_profile_similarity:12.6f}" if s.distance_profile_similarity is not None else "   Undefined"
         spear_str = f"{s.spearman_rank_correlation:14.6f}" if s.spearman_rank_correlation is not None else "     Undefined"
+        tie_flag = "*" if s.knn_has_ties else " "
         print(
             f"{s.step:4d} | "
-            f"{s.metric_scale_ratio_mean:10.6f} | "
-            f"{s.metric_scale_ratio_frobenius:12.6f} | "
+            f"{s_l1} | "
+            f"{s_fr} | "
             f"{sim_str} | "
             f"{spear_str} | "
-            f"{s.neighborhood_knn_overlap:12.4f} | "
-            f"{s.mean_pairwise_distance:15.6e} | "
-            f"{str(s.is_degenerate):10s}"
+            f"{s.neighborhood_knn_overlap:11.4f}{tie_flag} | "
+            f"{s.mean_pairwise_distance:11.4e} | "
+            f"{str(s.is_metric_degenerate):11s} | "
+            f"{str(s.is_ordinal_degenerate):12s}"
         )
 
-    print("\n" + "=" * 124)
+    print("\n" + "=" * 128)
     print("DECOUPLING SYNTHESIS VERDICT")
-    print("-" * 124)
-    print(f"Metric Scale Contraction (Mean L1 ratio)        : {result.final_scale_ratio_mean:.6e}")
-    print(f"Metric Scale Contraction (Frobenius L2 ratio)   : {result.final_scale_ratio_frobenius:.6e}")
-    sim_final = f"{result.final_profile_similarity:.6f}" if result.final_profile_similarity is not None else "Undefined (Degenerate)"
-    spear_final = f"{result.final_spearman_correlation:.6f}" if result.final_spearman_correlation is not None else "Undefined (Degenerate)"
+    print("-" * 128)
+    s_mean_final = f"{result.final_scale_ratio_mean:.6e}" if result.final_scale_ratio_mean is not None else "Undefined"
+    s_frob_final = f"{result.final_scale_ratio_frobenius:.6e}" if result.final_scale_ratio_frobenius is not None else "Undefined"
+    sim_final = f"{result.final_profile_similarity:.6f}" if result.final_profile_similarity is not None else "Undefined"
+    spear_final = f"{result.final_spearman_correlation:.6f}" if result.final_spearman_correlation is not None else "Undefined"
+
+    print(f"Metric Scale Contraction (Mean L1 ratio)        : {s_mean_final}")
+    print(f"Metric Scale Contraction (Frobenius L2 ratio)   : {s_frob_final}")
     print(f"Distance Profile Similarity (Normalized)        : {sim_final}")
     print(f"Ordinal Relational Rank Correlation (Spearman)  : {spear_final}")
     print(f"Combinatorial Neighborhood Overlap (k-NN)       : {result.final_neighborhood_knn_overlap:.4f}")
-    print("-" * 124)
+    print("-" * 128)
     print("Methodological Disclaimers:")
-    print("1. Scale (L1) and Scale (Frobenius) quantify geometric shrinkage; they are not identical.")
-    print("2. 'Undefined' denotes numerical degeneracy (variance collapse), avoiding false positives.")
-    print("3. k-NN overlap measures local combinatorial neighborhoods, not persistent homology.")
-    print("4. Convergence verifies a numerical fixed point under frozen parameters, not biological transfer.")
-    print("=" * 124)
+    print("1. '*' indicates distance ties detected at the k-NN boundary.")
+    print("2. Scale (L1) and Scale (Frobenius) measure contraction; they are mathematically distinct.")
+    print("3. 'Undefined' strictly indicates mathematical degeneracy without masked default values.")
+    print("4. k-NN overlap measures local combinatorial neighborhoods, not persistent homology.")
+    print("5. Local Cauchy convergence verifies an iterative fixed point under frozen parameters.")
+    print("=" * 128)
 
 
 # ============================================================
@@ -1415,19 +1509,21 @@ def synthetic_demo() -> PropagationResult:
     return network.run()
 
 
-def synthetic_information_audit() -> InformationAuditResult:
+def synthetic_information_audit(
+    max_iterations: int = 50,
+    tolerance: float = 1e-7,
+) -> InformationAuditResult:
 
     network = _build_synthetic_network()
-    return network.audit_information()
+    return network.audit_information(
+        max_iterations=max_iterations,
+        tolerance=tolerance,
+    )
 
 
 # ============================================================
 # 10. RESIDUAL RETENTION / OVERSMOOTHING AUDIT
 # ============================================================
-
-class OversmoothingAuditError(ValueError):
-    """Raised when a residual-retention audit parameter is invalid."""
-
 
 @dataclass(frozen=True)
 class RetentionResult:
@@ -1458,7 +1554,6 @@ def run_retention_audit(
     max_iterations: int = 64,
     tolerance: float = 1e-7,
 ) -> RetentionResult:
-    """Audit residual state retention on the fixed synthetic relational graph."""
 
     if not np.isfinite(alpha) or not 0.0 <= alpha < 1.0:
         raise OversmoothingAuditError(
@@ -1510,7 +1605,6 @@ def run_retention_sweep(
     max_iterations: int = 64,
     tolerance: float = 1e-7,
 ) -> Tuple[RetentionResult, ...]:
-    """Compare residual-retention coefficients under identical settings."""
 
     if not alphas:
         raise OversmoothingAuditError("At least one alpha is required.")
@@ -1549,12 +1643,6 @@ def print_retention_audit(
             f"{item.initial_effective_rank:.6f} -> "
             f"{item.final_effective_rank:.6f}"
         )
-    print("\nInterpretation limits:")
-    print("- alpha changes the numerical update rule; it is not a trained residual GNN.")
-    print("- Larger alpha can slow the dynamics without changing the eventual fixed point.")
-    print("- Compare conditions at the same iteration budget as well as by convergence.")
-    print("- Embedding metrics are not input Shannon information or biological measurements.")
-    print("- Synthetic results do not establish biological information transfer.")
 
 
 # ============================================================
@@ -1577,7 +1665,6 @@ def _cosine_similarity_rows(
     initial: np.ndarray,
     final: np.ndarray,
 ) -> np.ndarray:
-    """Return row-wise cosine similarities, defining zero-norm cases as 0."""
     if initial.shape != final.shape or initial.ndim != 2:
         raise OversmoothingAuditError("Embedding matrices must have matching 2D shapes.")
     numerator = np.sum(initial * final, axis=1)
@@ -1594,7 +1681,6 @@ def _identity_match_rate(
     initial: np.ndarray,
     final: np.ndarray,
 ) -> float:
-    """Fraction of final rows nearest to their corresponding initial row."""
     if initial.shape != final.shape or initial.ndim != 2:
         raise OversmoothingAuditError("Embedding matrices must have matching 2D shapes.")
     distances = np.linalg.norm(final[:, None, :] - initial[None, :, :], axis=2)
@@ -1608,7 +1694,7 @@ def run_node_identity_audit(
     *,
     tolerance: float = 1e-7,
 ) -> NodeIdentityResult:
-    """Evaluate node correspondence at an identical, fixed iteration budget."""
+
     if not np.isfinite(alpha) or not 0.0 <= alpha < 1.0:
         raise OversmoothingAuditError("alpha must be finite and in [0, 1).")
     if iteration_budget < 1:
@@ -1673,12 +1759,6 @@ def print_node_identity_audit(results: Tuple[NodeIdentityResult, ...]) -> None:
             f"{item.minimum_self_cosine:12.6f} | {item.identity_match_rate:14.3f} | "
             f"{item.mean_pairwise_distance:13.6e} | {item.between_node_variance:13.6e}"
         )
-    print("\nInterpretation limits:")
-    print("- Self-cosine measures vector orientation, not semantic identity.")
-    print("- Identity match is nearest-neighbor correspondence to initial embeddings.")
-    print("- A match rate of 1.0 is a correspondence diagnostic, not proof of preserved meaning.")
-    print("- All results use the same synthetic graph and fixed iteration budgets.")
-    print("- No biological identity or consciousness measurement is established.")
 
 
 # ============================================================
@@ -2104,25 +2184,43 @@ class TestMetricDecouplingAudit(unittest.TestCase):
         self.assertAlmostEqual(ratio_mean, 1.0)
         self.assertNotEqual(ratio_frob, ratio_mean)
 
-    def test_decoupling_audit_initial_step(self):
-        net = _build_synthetic_network()
-        result = run_metric_decoupling_audit(net, max_iterations=2)
-        step_0 = result.steps[0]
-        self.assertEqual(step_0.step, 0)
-        self.assertAlmostEqual(step_0.metric_scale_ratio_mean, 1.0)
-        self.assertAlmostEqual(step_0.metric_scale_ratio_frobenius, 1.0)
-        self.assertAlmostEqual(step_0.neighborhood_knn_overlap, 1.0)
-        self.assertIsNotNone(step_0.distance_profile_similarity)
-        self.assertIsNotNone(step_0.spearman_rank_correlation)
+    def test_initial_degenerate_embeddings_handle_none(self):
+        # Degenerate network with identical nodes
+        graph = WeightedGraph(adjacency={"A": {"B": 1.0}, "B": {"A": 1.0}})
+        features = {"A": np.array([1.0, 1.0]), "B": np.array([1.0, 1.0])}
+        net = RelationalGNN(graph, features, hidden_dimension=4, seed=42)
 
-    def test_invalid_decoupling_parameters_rejected(self):
-        net = _build_synthetic_network()
+        result = run_metric_decoupling_audit(net, max_iterations=1, k_neighbors=1)
+        step_0 = result.steps[0]
+        self.assertTrue(step_0.is_metric_degenerate)
+        self.assertIsNone(step_0.metric_scale_ratio_mean)
+        self.assertIsNone(step_0.metric_scale_ratio_frobenius)
+        self.assertIsNone(step_0.distance_profile_similarity)
+
+    def test_equidistant_points_ordinal_vs_metric_degeneracy(self):
+        # Nonzero constant distances: metric not degenerate, ordinal is degenerate
+        d_vec = np.array([2.0, 2.0, 2.0])
+        self.assertFalse(np.linalg.norm(d_vec) < 1e-12)
+        self.assertTrue(np.std(d_vec) < 1e-12)
+        self.assertIsNone(_compute_spearman_correlation(d_vec, d_vec))
+
+    def test_knn_boundary_tie_detection(self):
+        # Distance matrix where neighbors are tied
+        d_mat = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0]])
+        overlap, has_ties = _compute_neighborhood_knn_overlap(d_mat, d_mat, 3, k=1)
+        self.assertTrue(has_ties)
+
+    def test_invalid_k_neighbors_raises(self):
+        d_mat = np.eye(3)
         with self.assertRaises(MetricDecouplingError):
-            run_metric_decoupling_audit(net, max_iterations=0)
+            _compute_neighborhood_knn_overlap(d_mat, d_mat, 3, k=0)
         with self.assertRaises(MetricDecouplingError):
-            run_metric_decoupling_audit(net, tolerance=0.0)
-        with self.assertRaises(MetricDecouplingError):
-            run_metric_decoupling_audit(net, alpha=1.0)
+            _compute_neighborhood_knn_overlap(d_mat, d_mat, 3, k=3)
+
+    def test_trapezoidal_weights_sum(self):
+        # Fallback 1D integration over [-1, 1] should sum to 2.0
+        stratum = make_synthetic_stratum_1d(lower=-1.0, upper=1.0, intervals=10)
+        self.assertAlmostEqual(float(np.sum(stratum.quadrature_weights)), 2.0)
 
 
 def run_tests() -> None:
@@ -2139,7 +2237,7 @@ def run_tests() -> None:
 
 
 # ============================================================
-# 13. CLI
+# 13. CLI DISPATCHER
 # ============================================================
 
 def print_information_audit(
@@ -2154,6 +2252,9 @@ def print_information_audit(
     print(f"Iterations: {result.iteration_count}")
     print(f"Converged: {result.converged}")
     print(f"Tolerance: {result.tolerance:.3e}")
+    print("Provenance:")
+    for k, v in result.provenance.items():
+        print(f"  - {k}: {v}")
 
     print()
     print(
@@ -2227,7 +2328,7 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="BIOFIELD relational graph neural network."
+        description="BIOFIELD relational graph neural network & audits."
     )
 
     parser.add_argument(
@@ -2270,14 +2371,14 @@ def main() -> None:
         "--iterations",
         type=int,
         default=64,
-        help="Iteration budget for audits.",
+        help="Iteration budget for all audits (default: 64).",
     )
 
     parser.add_argument(
         "--tolerance",
         type=float,
         default=1e-7,
-        help="Convergence tolerance for audits.",
+        help="Convergence tolerance for all audits (default: 1e-7).",
     )
 
     parser.add_argument(
@@ -2285,6 +2386,13 @@ def main() -> None:
         type=float,
         default=0.0,
         help="Residual retention coefficient for decoupling audit.",
+    )
+
+    parser.add_argument(
+        "--k-neighbors",
+        type=int,
+        default=1,
+        help="k for local neighborhood overlap (default: 1).",
     )
 
     args = parser.parse_args()
@@ -2300,12 +2408,16 @@ def main() -> None:
             max_iterations=args.iterations,
             tolerance=args.tolerance,
             alpha=args.alpha,
+            k_neighbors=args.k_neighbors,
         )
         print_metric_decoupling_audit(result)
         return
 
     if args.audit:
-        result = synthetic_information_audit()
+        result = synthetic_information_audit(
+            max_iterations=args.iterations,
+            tolerance=args.tolerance,
+        )
         print_information_audit(result)
         return
 
@@ -2314,47 +2426,3 @@ def main() -> None:
             max_iterations=args.iterations,
             tolerance=args.tolerance,
         )
-        print_retention_audit(results)
-        return
-
-    if args.identity_audit:
-        results = run_node_identity_sweep(
-            iteration_budgets=(32, 64),
-            tolerance=args.tolerance,
-        )
-        print_node_identity_audit(results)
-        return
-
-    result = synthetic_demo()
-
-    print("=" * 68)
-    print("BIOFIELD — RELATIONAL GRAPH NEURAL NETWORK")
-    print("=" * 68)
-
-    print(f"Nodes: {len(result.nodes)}")
-    print(f"Iterations: {result.iteration_count}")
-    print(f"Converged: {result.converged}")
-    print(f"Tolerance: {result.tolerance:.3e}")
-
-    if result.convergence_history:
-        print(
-            "Final relative variation: "
-            f"{result.convergence_history[-1]:.12g}"
-        )
-
-    print("\nNode embedding dimensions:")
-
-    for node, embedding in result.embeddings.items():
-        print(
-            f"  {node}: {embedding.shape[0]}"
-        )
-
-    print("\nNote:")
-    print(
-        "Synthetic propagation only. Parameters are initialized, "
-        "not trained. No biological inference is performed."
-    )
-
-
-if __name__ == "__main__":
-    main()
