@@ -44,7 +44,7 @@ AMELIORATIONS PHYSIQUES (overlay 1.0) :
     A. Bloc de conventions dimensionnelles SI + constantes CODATA 2018
     B. EnergyBudget explicite : conservation E_init = E_rest + E_diss verifiable
     C. GUM complet : Welch-Satterthwaite DoF effectifs + facteur k_95 + U_95
-    D. Reference thermique Johnson-Nyquist (k_B * T * B) dans Q2
+    D. Reference thermique Johnson-Nyquist (k_B * T * B, puissance en W) dans Q2
     E. Hypotheses H0/H1 explicites dans les docstrings Q1/Q2/Q3
     F. Marqueurs de famille _VERSION_FAMILY / _VERSION_PHYS
     G. Tests 36-42 verrouillant les proprietes physiques nouvelles
@@ -1381,8 +1381,8 @@ class Q2ExperimentalMeasurabilityResult:
     effective_dof: float = 0.0
     coverage_factor_k: float = 2.0
     relative_expanded_uncertainty_pct: float = 0.0
-    thermal_noise_floor_j: float = 0.0
-    # None : comparaison joules (thermique) vs teslas (capteur) non definie
+    thermal_noise_power_w: float = 0.0
+    # None : comparaison W (thermique) vs T (capteur) non definie
     # sans modele de couplage ; ne pas conclure a un "battement" du plancher.
     sensor_beats_thermal_floor: Optional[bool] = None
 
@@ -1600,25 +1600,29 @@ def audit_q2_experimental_measurability(
     """
     Q2 : Propagation d'incertitude selon GUM (JCGM 100:2008).
 
-    Hypotheses :
-        H0 (non-mesurable) : sigma_total >= r/4  OU  SNR < 3  OU  err > 20 %
-        H1 (mesurable)     : sigma_total <  r/4  ET  SNR >= 3  ET  err <= 20 %
+    Hypotheses (criteres operationnels, niveau de confiance 95 %) :
+        H0 (non-mesurable) : U_95 >= r/4  OU  SNR < 3  OU  err > 20 %
+        H1 (mesurable)     : U_95 <  r/4  ET  SNR >= 3  ET  err <= 20 %
 
     Composantes :
         u_A(r_bar)       = s / sqrt(n)          [DoF = n-1]
         u_instrumentale  = delta_r / sqrt(12)   [DoF = infini, rectangulaire]
         u_gradient       = noise / gradient     [DoF = infini]
+        U_95             = k_95 * u_c           [Welch-Satterthwaite]
+
+    Le seuil spatial porte sur l'incertitude elargie U_95 (coherent avec
+    le niveau de confiance 95 % annonce), et non sur l'incertitude-type u_c.
 
     Reference thermique (Johnson-Nyquist) :
-        Si bandwidth_hz fourni : P_therm = k_B * T * B (J) est calcule
-        et expose dans `thermal_noise_floor_j` comme reference energetique
-        theorique uniquement. Cette grandeur (joules) n'est PAS directement
+        Si bandwidth_hz fourni : P_therm = k_B * T * B (W) est calcule
+        et expose dans `thermal_noise_power_w` comme reference de *puissance*
+        theorique uniquement. Cette grandeur (watts) n'est PAS directement
         comparable au bruit magnetique du capteur (teslas). Aucune conclusion
         du type "le capteur bat le plancher thermique" n'est tiree sans
         modele de couplage et conversion d'unites.
 
     Seuils operationnels du modele (pas une impossibilite universelle) :
-        SNR >= 3, sigma_total/r < 0.25, err <= 20%
+        SNR >= 3, U_95/r < 0.25, err <= 20%
     """
     require_sequence_not_bytes(measured_radii_m, "measured_radii_m")
     require_sequence_not_bytes(cross_session_radii_m, "cross_session_radii_m")
@@ -1654,14 +1658,14 @@ def audit_q2_experimental_measurability(
         confidence=0.95,
     )
 
-    # --- Reference thermique (Johnson-Nyquist, energie pure) ---
-    # Grandeur en joules : reference theorique uniquement.
-    # Pas de comparaison directe avec le bruit magnetique (teslas).
-    thermal_noise_j = 0.0
+    # --- Reference thermique (Johnson-Nyquist) ---
+    # P = k_B * T * B : puissance en watts (pas une energie en joules).
+    # Reference theorique uniquement ; pas de comparaison directe avec T.
+    thermal_noise_w = 0.0
     if bandwidth_hz is not None:
         b_hz = require_positive(bandwidth_hz, "bandwidth_hz")
-        thermal_noise_j = _K_BOLTZMANN * temp_k * b_hz
-    # Indetermine : conversion J <-> T non definie sans modele de couplage.
+        thermal_noise_w = _K_BOLTZMANN * temp_k * b_hz
+    # Indetermine : conversion W <-> T non definie sans modele de couplage.
     sensor_beats_thermal: Optional[bool] = None
 
     mean_sess2 = math.fsum(radii_2) / len(radii_2)
@@ -1669,10 +1673,11 @@ def audit_q2_experimental_measurability(
     reproducibility_err_pct = (0.0 if sym_ref == 0.0
                                else (abs(mean_r - mean_sess2) / sym_ref) * 100.0)
 
+    # Critere spatial sur U_95 (coherent avec le niveau de confiance 95 %).
     resolvable = (
         (mean_r > 0.0)
         and (snr >= 3.0)
-        and (sigma_total < mean_r * 0.25)
+        and (u_c_expanded < mean_r * 0.25)
         and (reproducibility_err_pct <= 20.0)
     )
     is_falsified = not resolvable
@@ -1683,7 +1688,7 @@ def audit_q2_experimental_measurability(
     verdict = ("MESURABLE_METROLOGIQUEMENT" if not is_falsified
                else "MESURABILITE_NON_ETABLIE")
     note = (
-        f"SNR={snr_db:.2f} dB (ratio={snr:.3f}), u_tot={sigma_total*1e3:.2f} mm, "
+        f"SNR={snr_db:.2f} dB (ratio={snr:.3f}), u_c={sigma_total*1e3:.2f} mm, "
         f"U_95={u_c_expanded*1e3:.2f} mm (k={k_95:.2f}, nu_eff={nu_eff:.1f}), "
         f"u_A_moy={u_disp_mean*1e3:.2f} mm [s={sample_std*1e3:.2f} mm], "
         f"grad={sigma_gradient*1e3:.2f} mm, inst={u_instrumental*1e3:.2f} mm, "
@@ -1709,7 +1714,7 @@ def audit_q2_experimental_measurability(
         effective_dof=nu_eff,
         coverage_factor_k=k_95,
         relative_expanded_uncertainty_pct=relative_U_pct,
-        thermal_noise_floor_j=thermal_noise_j,
+        thermal_noise_power_w=thermal_noise_w,
         sensor_beats_thermal_floor=sensor_beats_thermal,
     )
 
@@ -2368,8 +2373,8 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         # student_t_p_value accepte df reel
         self.assertAlmostEqual(student_t_p_value(0.0, 3.7), 1.0, places=12)
 
-    def test_39_q2_includes_expanded_uncertainty_and_thermal_floor(self) -> None:
-        """Verrou : Q2 expose U_95, nu_eff, k ; reference thermique en J uniquement."""
+    def test_39_q2_includes_expanded_uncertainty_and_thermal_power(self) -> None:
+        """Verrou : Q2 expose U_95, nu_eff, k ; reference thermique en W (puissance)."""
         r1 = [0.20, 0.202, 0.198, 0.20]
         r2 = [0.205, 0.205]
         res = audit_q2_experimental_measurability(
@@ -2378,20 +2383,20 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         self.assertGreater(res.expanded_uncertainty_95_m, 0.0)
         self.assertGreater(res.effective_dof, 0.0)
         self.assertGreaterEqual(res.coverage_factor_k, 1.9)
-        self.assertGreater(res.thermal_noise_floor_j, 0.0)
-        expected_thermal = 1.380649e-23 * 293.15 * 1.0
-        self.assertAlmostEqual(res.thermal_noise_floor_j, expected_thermal, places=25)
-        # Pas de comparaison J vs T : indicateur indetermine
+        self.assertGreater(res.thermal_noise_power_w, 0.0)
+        expected_thermal_w = 1.380649e-23 * 293.15 * 1.0  # k_B * T * B [W]
+        self.assertAlmostEqual(res.thermal_noise_power_w, expected_thermal_w, places=25)
+        # Pas de comparaison W vs T : indicateur indetermine
         self.assertIsNone(res.sensor_beats_thermal_floor)
 
     def test_40_q2_backward_compat_no_bandwidth(self) -> None:
-        """Compatibilite : sans bandwidth_hz, thermal_noise_floor_j == 0.0."""
+        """Compatibilite : sans bandwidth_hz, thermal_noise_power_w == 0.0."""
         r1 = [0.20, 0.202, 0.198, 0.20]
         r2 = [0.205, 0.205]
         res = audit_q2_experimental_measurability(
             r1, 1e-12, 1e-13, 1e-10, 0.01, r2
         )
-        self.assertEqual(res.thermal_noise_floor_j, 0.0)
+        self.assertEqual(res.thermal_noise_power_w, 0.0)
         self.assertGreater(res.expanded_uncertainty_95_m, 0.0)
         self.assertIsNone(res.sensor_beats_thermal_floor)
 
