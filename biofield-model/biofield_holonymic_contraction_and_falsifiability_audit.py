@@ -1652,7 +1652,7 @@ def audit_q2_experimental_measurability(
 
     # --- GUM etendu : Welch-Satterthwaite + facteur k_95 ---
     n_disp = len(radii_1)
-    u_c_expanded, nu_eff, k_95 = gum_expanded_uncertainty(
+    U_95_m, nu_eff, k_95 = gum_expanded_uncertainty(
         u_components=(u_disp_mean, u_instrumental, sigma_gradient),
         dof_components=(float(n_disp - 1), math.inf, math.inf),
         confidence=0.95,
@@ -1677,19 +1677,19 @@ def audit_q2_experimental_measurability(
     resolvable = (
         (mean_r > 0.0)
         and (snr >= 3.0)
-        and (u_c_expanded < mean_r * 0.25)
+        and (U_95_m < mean_r * 0.25)
         and (reproducibility_err_pct <= 20.0)
     )
     is_falsified = not resolvable
 
-    relative_U_pct = (100.0 * u_c_expanded / mean_r) if mean_r > 0.0 else math.inf
+    relative_U_pct = (100.0 * U_95_m / mean_r) if mean_r > 0.0 else math.inf
 
     # Verdict operationnel (conditions testees), pas impossibilite universelle.
     verdict = ("MESURABLE_METROLOGIQUEMENT" if not is_falsified
                else "MESURABILITE_NON_ETABLIE")
     note = (
         f"SNR={snr_db:.2f} dB (ratio={snr:.3f}), u_c={sigma_total*1e3:.2f} mm, "
-        f"U_95={u_c_expanded*1e3:.2f} mm (k={k_95:.2f}, nu_eff={nu_eff:.1f}), "
+        f"U_95={U_95_m*1e3:.2f} mm (k={k_95:.2f}, nu_eff={nu_eff:.1f}), "
         f"u_A_moy={u_disp_mean*1e3:.2f} mm [s={sample_std*1e3:.2f} mm], "
         f"grad={sigma_gradient*1e3:.2f} mm, inst={u_instrumental*1e3:.2f} mm, "
         f"err_sym={reproducibility_err_pct:.2f}%."
@@ -1710,7 +1710,7 @@ def audit_q2_experimental_measurability(
         verdict=verdict,
         note=note,
         sample_std_m=sample_std,
-        expanded_uncertainty_95_m=u_c_expanded,
+        expanded_uncertainty_95_m=U_95_m,
         effective_dof=nu_eff,
         coverage_factor_k=k_95,
         relative_expanded_uncertainty_pct=relative_U_pct,
