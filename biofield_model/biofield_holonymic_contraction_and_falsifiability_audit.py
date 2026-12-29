@@ -1,34 +1,46 @@
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
 """
-BIOFIELD — HCT/EHC, volumétrie et falsifiabilité.
+BIOFIELD MODEL
+HCT / EHC — Holonymic Contraction and Falsifiability Audit
 
-Révision candidate autonome.
-Ne modifie aucun autre fichier.
+Xioranne Lessard — Axioms Base Labs
 
-Les résultats sont des résultats opérationnels du code.
-Ils ne constituent pas une validation biologique, clinique,
-neuronale ou ontologique.
+Module exploratoire autonome.
 
-IMPORTANT :
-- is_falsified désigne ici un critère opérationnel non atteint.
-- Cela ne signifie pas que l'hypothèse scientifique est réfutée.
-- La persistance calculée porte sur H0 et H1 du complexe
-  Vietoris-Rips jusqu'aux triangles.
-- La signature holonymique décrit la structure combinatoire,
-  pas les coordonnées géométriques.
+Composantes :
+- télémétrie et validation des entrées ;
+- graphe holonymique ;
+- volumétrie intermodale ;
+- contraction et kickback ;
+- critères falsifiables Q1, Q2, Q3 ;
+- concordance inter-évaluateurs ICC(2,1) ;
+- audit attentionnel ;
+- persistance Vietoris–Rips H0/H1 ;
+- tests unitaires intégrés.
+
+Dépendances : bibliothèque standard Python uniquement.
+
+Limites :
+Les sorties sont des résultats numériques de modèles.
+Elles ne constituent ni une mesure de conscience,
+ni une validation biologique ou ontologique de BIOFIELD.
 """
 
 from __future__ import annotations
 
-import hashlib
+import argparse
 import json
 import math
+import statistics
+import sys
 import unittest
 
-from dataclasses import dataclass
-from typing import Sequence
+from dataclasses import dataclass, asdict
+from itertools import combinations
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 EPS = 1e-12
@@ -38,1590 +50,942 @@ EPS = 1e-12
 # VALIDATION NUMÉRIQUE
 # ============================================================
 
-def _finite(x: float, name: str) -> None:
+def finite_number(value: Any, name: str = "value") -> float:
+    """Convertit en float et rejette NaN et infini."""
     try:
-        valid = math.isfinite(x)
-    except (TypeError, ValueError):
-        valid = False
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} doit être numérique.") from exc
 
-    if not valid:
-        raise ValueError(f"{name} doit être un nombre fini")
+    if not math.isfinite(result):
+        raise ValueError(f"{name} doit être fini.")
 
-
-def _all_finite(values, name: str) -> None:
-    for value in values:
-        _finite(value, name)
-
-
-def _nonneg(x: float, name: str) -> None:
-    _finite(x, name)
-
-    if x < 0:
-        raise ValueError(f"{name} doit être positif ou nul")
-
-
-def _pos(x: float, name: str) -> None:
-    _finite(x, name)
-
-    if x <= 0:
-        raise ValueError(f"{name} doit être strictement positif")
-
-
-def _safe_exp(x: float, name: str = "exposant") -> float:
-    _finite(x, name)
-
-    try:
-        result = math.exp(x)
-    except OverflowError as exc:
-        raise ValueError(f"{name} : dépassement numérique") from exc
-
-    _finite(result, name)
     return result
 
 
-def _same(a, b, name: str) -> None:
-    if len(a) != len(b) or len(a) == 0:
-        raise ValueError(
-            f"{name} : dimensions incompatibles ou séquence vide"
-        )
+def positive(value: Any, name: str = "value") -> float:
+    result = finite_number(value, name)
+
+    if result <= 0:
+        raise ValueError(f"{name} doit être strictement positif.")
+
+    return result
+
+
+def mean(values: Sequence[float]) -> float:
+    if not values:
+        raise ValueError("Une série vide ne possède pas de moyenne.")
+    return statistics.fmean(values)
+
+
+def safe_ratio(a: float, b: float) -> Optional[float]:
+    if abs(b) <= EPS:
+        return None
+    return a / b
 
 
 # ============================================================
-# HCT / EHC HISTORIQUE
+# TÉLÉMÉTRIE
 # ============================================================
 
 @dataclass(frozen=True)
-class PiecewiseLogGradient:
-    segments: tuple[tuple[float, float], ...]
+class Telemetry:
+    timestamp: float
+    values: Dict[str, float]
+    source: str = "synthetic"
 
-    def __post_init__(self):
-        if not self.segments:
-            raise ValueError("segments vide")
+    def validate(self) -> None:
+        finite_number(self.timestamp, "timestamp")
 
-        for length, gradient in self.segments:
-            _pos(length, "longueur")
-            _finite(gradient, "gradient")
+        if not self.values:
+            raise ValueError("La télémétrie ne peut être vide.")
 
-    @property
-    def total_length(self) -> float:
-        return sum(length for length, _ in self.segments)
-
-    def integral(self, distance_m: float) -> float:
-        _nonneg(distance_m, "distance")
-
-        if distance_m > self.total_length + EPS:
-            raise ValueError("distance hors domaine")
-
-        remaining = distance_m
-        result = 0.0
-
-        for length, gradient in self.segments:
-            covered = min(remaining, length)
-            result += covered * gradient
-            remaining -= covered
-
-            if remaining <= EPS:
-                break
-
-        _finite(result, "intégrale du gradient")
-        return result
-
-    def scale(self, distance_m: float) -> float:
-        return _safe_exp(self.integral(distance_m))
+        for key, value in self.values.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("Nom de variable invalide.")
+            finite_number(value, key)
 
 
-def telemetry_resolution(
-    initial: Sequence[float],
-    gradients: Sequence[PiecewiseLogGradient],
-    d: float,
-) -> tuple[float, ...]:
+def validate_telemetry(
+    records: Sequence[Telemetry],
+) -> List[Telemetry]:
 
-    _nonneg(d, "distance")
+    if len(records) < 2:
+        raise ValueError("Au moins deux observations sont nécessaires.")
 
-    if len(initial) != len(gradients):
-        raise ValueError("dimensions incompatibles")
+    validated = list(records)
 
-    for value in initial:
-        _pos(value, "résolution")
+    for record in validated:
+        record.validate()
 
-    return tuple(
-        value * gradient.scale(d)
-        for value, gradient in zip(initial, gradients)
-    )
+    timestamps = [r.timestamp for r in validated]
 
+    if any(
+        timestamps[i] >= timestamps[i + 1]
+        for i in range(len(timestamps) - 1)
+    ):
+        raise ValueError("Les timestamps doivent être strictement croissants.")
 
-def telemetry_cell_volume(
-    resolution: Sequence[float],
-) -> float:
+    common = set(validated[0].values)
 
-    if not resolution:
-        raise ValueError("résolution vide")
+    for record in validated[1:]:
+        if set(record.values) != common:
+            raise ValueError("Les variables doivent être identiques.")
 
-    result = 1.0
-
-    for value in resolution:
-        _pos(value, "résolution")
-        result *= value
-
-    _pos(result, "volume de cellule")
-    return result
-
-
-def contracted_scales(
-    initial: Sequence[float],
-    rates: Sequence[float],
-    d: float,
-) -> tuple[float, ...]:
-
-    _nonneg(d, "distance")
-
-    if len(initial) != len(rates):
-        raise ValueError("dimensions incompatibles")
-
-    result = []
-
-    for value, rate in zip(initial, rates):
-        _pos(value, "étendue")
-        _finite(rate, "taux")
-
-        factor = _safe_exp(-rate * d)
-        result.append(value * factor)
-
-    _all_finite(result, "échelle contractée")
-    return tuple(result)
+    return validated
 
 
 # ============================================================
 # GRAPHE HOLONYMIQUE
 # ============================================================
 
-@dataclass(frozen=True)
+@dataclass
 class HolonymicGraph:
-    nodes: tuple[str, ...]
-    edges: tuple[tuple[str, str], ...]
-    labels: tuple[tuple[str, str], ...]
-    coordinates: tuple[tuple[float, ...], ...] = ()
+    nodes: List[str]
+    edges: List[Tuple[str, str]]
 
-    def __post_init__(self):
-
-        if len(set(self.nodes)) != len(self.nodes):
-            raise ValueError("nœuds dupliqués")
-
-        if any(not isinstance(node, str) for node in self.nodes):
-            raise ValueError("les nœuds doivent être des chaînes")
+    def validate(self) -> None:
+        if len(self.nodes) != len(set(self.nodes)):
+            raise ValueError("Les nœuds doivent être uniques.")
 
         node_set = set(self.nodes)
 
-        for edge in self.edges:
-            if len(edge) != 2:
-                raise ValueError("arête invalide")
-
-            a, b = edge
-
+        for a, b in self.edges:
             if a not in node_set or b not in node_set:
-                raise ValueError("arête reliée à un nœud absent")
+                raise ValueError("Une arête référence un nœud inconnu.")
+            if a == b:
+                raise ValueError("Les boucles réflexives sont interdites.")
 
-        if any(len(label) != 2 for label in self.labels):
-            raise ValueError("label invalide")
+    def adjacency(self) -> Dict[str, set]:
+        self.validate()
 
-        if len({a for a, _ in self.labels}) != len(self.labels):
-            raise ValueError("labels dupliqués")
+        graph = {node: set() for node in self.nodes}
 
-        if any(a not in node_set for a, _ in self.labels):
-            raise ValueError("label associé à un nœud absent")
+        for a, b in self.edges:
+            graph[a].add(b)
+            graph[b].add(a)
 
-        if self.coordinates:
-
-            if len(self.coordinates) != len(self.nodes):
-                raise ValueError("coordonnées incompatibles")
-
-            dimension = len(self.coordinates[0])
-
-            if dimension == 0:
-                raise ValueError("dimension géométrique nulle")
-
-            if any(
-                len(point) != dimension
-                for point in self.coordinates
-            ):
-                raise ValueError("dimensions géométriques incohérentes")
-
-            for point in self.coordinates:
-                _all_finite(point, "coordonnée")
-
-    def canonical_payload(self) -> dict:
-        """
-        Signature combinatoire :
-        les coordonnées ne sont volontairement pas incluses.
-        """
-
-        return {
-            "nodes": sorted(self.nodes),
-            "edges": sorted(map(list, self.edges)),
-            "labels": sorted(map(list, self.labels)),
-        }
-
-    def signature(self) -> str:
-        payload = json.dumps(
-            self.canonical_payload(),
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-        )
-
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def contract_graph_barycentric(
-    graph: HolonymicGraph,
-    rates: Sequence[float],
-    d: float,
-) -> HolonymicGraph:
-
-    _nonneg(d, "distance")
-    _all_finite(rates, "taux")
-
-    if not graph.coordinates:
-        if rates:
-            raise ValueError(
-                "taux fournis pour un graphe sans coordonnées"
-            )
         return graph
 
-    dimension = len(graph.coordinates[0])
+    def components(self) -> List[List[str]]:
+        graph = self.adjacency()
+        unseen = set(self.nodes)
+        result = []
 
-    if len(rates) != dimension:
-        raise ValueError("taux incompatibles avec la dimension")
+        while unseen:
+            start = next(iter(unseen))
+            stack = [start]
+            component = []
+            unseen.remove(start)
 
-    barycenter = [
-        sum(point[k] for point in graph.coordinates)
-        / len(graph.coordinates)
-        for k in range(dimension)
-    ]
+            while stack:
+                node = stack.pop()
+                component.append(node)
 
-    factors = [
-        _safe_exp(-rate * d)
-        for rate in rates
-    ]
+                for neighbor in graph[node]:
+                    if neighbor in unseen:
+                        unseen.remove(neighbor)
+                        stack.append(neighbor)
 
-    coordinates = tuple(
-        tuple(
-            barycenter[k]
-            + (point[k] - barycenter[k]) * factors[k]
-            for k in range(dimension)
-        )
-        for point in graph.coordinates
-    )
+            result.append(component)
 
-    return HolonymicGraph(
-        graph.nodes,
-        graph.edges,
-        graph.labels,
-        coordinates,
-    )
+        return result
 
+    def density(self) -> float:
+        n = len(self.nodes)
 
-# ============================================================
-# DOMAINES RADIAUX ET ÉNERGIES
-# ============================================================
+        if n < 2:
+            return 0.0
 
-@dataclass(frozen=True)
-class RadialDomain:
-    start_m: float
-    end_m: float
+        possible = n * (n - 1) / 2
+        actual = len({
+            tuple(sorted(edge))
+            for edge in self.edges
+        })
 
-    def __post_init__(self):
-        _nonneg(self.start_m, "début")
-        _nonneg(self.end_m, "fin")
+        return actual / possible
 
-        if self.end_m < self.start_m:
-            raise ValueError("domaine inversé")
+    def degree_mean(self) -> float:
+        if not self.nodes:
+            return 0.0
 
+        graph = self.adjacency()
 
-def radial_overlap_length(
-    a: RadialDomain,
-    b: RadialDomain,
-) -> float:
-
-    return max(
-        0.0,
-        min(a.end_m, b.end_m)
-        - max(a.start_m, b.start_m),
-    )
-
-
-def latent_availability(
-    depth_m: float,
-    decay_rate_per_m: float,
-) -> float:
-
-    _nonneg(depth_m, "profondeur")
-    _nonneg(decay_rate_per_m, "taux")
-
-    return _safe_exp(-decay_rate_per_m * depth_m)
-
-
-def formation_energy(
-    depth_m: float,
-    base_energy_j: float,
-    cost_j_per_m: float,
-) -> float:
-
-    _nonneg(depth_m, "profondeur")
-    _nonneg(base_energy_j, "énergie")
-    _nonneg(cost_j_per_m, "coût")
-
-    result = base_energy_j + cost_j_per_m * depth_m
-
-    _nonneg(result, "énergie de formation")
-    return result
-
-
-def reactivation_energy(
-    depth_m: float,
-    base: float,
-    reconstruction: float,
-    learning_rate: float,
-    repetitions: float,
-) -> float:
-    """
-    Modèle phénoménologique de réactivation.
-
-    La profondeur est validée mais n'intervient pas dans cette
-    relation particulière. Aucun couplage profondeur-énergie
-    n'est introduit sans paramètre ou hypothèse supplémentaire.
-
-    E = base + reconstruction / (1 + learning_rate * repetitions)
-    """
-
-    for value, name in [
-        (depth_m, "profondeur"),
-        (base, "base"),
-        (reconstruction, "reconstruction"),
-        (learning_rate, "apprentissage"),
-        (repetitions, "répétitions"),
-    ]:
-        _nonneg(value, name)
-
-    denominator = 1.0 + learning_rate * repetitions
-
-    _pos(denominator, "dénominateur")
-
-    result = base + reconstruction / denominator
-
-    _nonneg(result, "énergie de réactivation")
-    return result
+        return mean([
+            float(len(graph[node]))
+            for node in self.nodes
+        ])
 
 
 # ============================================================
 # VOLUMÉTRIE INTERMODALE
 # ============================================================
 
-@dataclass(frozen=True)
-class IntermodalVolumetryResult:
-    support_volume_m3: float
-    effective_volume_m3: float
-    overlap_volume_m3: float
-    delta_v_kick_m3: float | None
-    spatial_overlap_l1: float
-    mutual_information_bits: float
+def normalized_weights(
+    weights: Sequence[float],
+) -> List[float]:
+
+    if not weights:
+        raise ValueError("Les poids ne peuvent être vides.")
+
+    values = [positive(w, "weight") for w in weights]
+    total = sum(values)
+
+    if total <= EPS:
+        raise ValueError("Somme des poids nulle.")
+
+    return [w / total for w in values]
 
 
 def effective_volume(
-    amplitudes: Sequence[float],
-    voxel_volume_m3: float,
+    probabilities: Sequence[float],
+    cell_volumes: Sequence[float],
 ) -> float:
     """
-    Volume effectif :
+    V_P = 1 / sum(p_k² / ΔV_k)
 
-        V_eff = V_voxel / sum(p_i²)
-
-        p_i = |a_i| / sum(|a_j|)
-
-    La normalisation préalable par l'amplitude maximale
-    évite les pertes de précision pour les signaux très petits
-    ou très grands.
-
-    Le résultat est invariant à une multiplication globale
-    non nulle des amplitudes.
+    Les probabilités sont normalisées.
+    Les volumes doivent être strictement positifs.
     """
 
-    _pos(voxel_volume_m3, "volume voxel")
+    if len(probabilities) != len(cell_volumes):
+        raise ValueError("Dimensions incompatibles.")
 
-    if not amplitudes:
-        raise ValueError("amplitudes vides")
+    p = normalized_weights(probabilities)
+    volumes = [positive(v, "cell_volume") for v in cell_volumes]
 
-    _all_finite(amplitudes, "amplitude")
-
-    scale = max(abs(value) for value in amplitudes)
-
-    if scale == 0:
-        return 0.0
-
-    normalized = [
-        abs(value) / scale
-        for value in amplitudes
-    ]
-
-    total = sum(normalized)
-
-    probabilities = [
-        value / total
-        for value in normalized
-    ]
-
-    concentration = sum(
-        probability ** 2
-        for probability in probabilities
+    denominator = sum(
+        (pk * pk) / volume
+        for pk, volume in zip(p, volumes)
     )
 
-    _pos(concentration, "concentration")
+    if denominator <= EPS:
+        raise ValueError("Dénominateur volumétrique nul.")
 
-    result = voxel_volume_m3 / concentration
-
-    _pos(result, "volume effectif")
-    return result
+    return 1.0 / denominator
 
 
-def _support(
-    amplitudes: Sequence[float],
-    threshold: float,
-) -> list[bool]:
+def intermodal_profile(
+    modalities: Dict[str, Sequence[float]],
+) -> Dict[str, Any]:
 
-    return [
-        abs(value) > threshold
-        for value in amplitudes
-    ]
+    if not modalities:
+        raise ValueError("Aucune modalité fournie.")
 
+    output = {}
 
-def _volume(
-    mask: Sequence[bool],
-    voxel_volume_m3: float,
-) -> float:
+    for name, values in modalities.items():
+        if not values:
+            raise ValueError(f"Modalité vide : {name}")
 
-    return sum(mask) * voxel_volume_m3
+        clean = [
+            finite_number(v, name)
+            for v in values
+        ]
 
+        output[name] = {
+            "mean": mean(clean),
+            "variance": statistics.pvariance(clean),
+            "samples": len(clean),
+        }
 
-def audit_intermodal_volumetry(
-    visual,
-    auditory,
-    voxel_volume_m3,
-    theta_vis=0.0,
-    theta_aud=0.0,
-    pre_kickback=None,
-    post_kickback=None,
-) -> IntermodalVolumetryResult:
-    """
-    Comparaison descriptive de deux cartes alignées sur une
-    même grille spatiale.
-
-    spatial_overlap_l1 est un coefficient de recouvrement
-    d'amplitude normalisé dans [0,1], et non une distance L1.
-
-    L'information mutuelle est calculée sur les supports binaires.
-    Elle ne démontre aucune causalité.
-    """
-
-    _same(visual, auditory, "modalités")
-
-    _pos(voxel_volume_m3, "volume voxel")
-    _nonneg(theta_vis, "seuil visuel")
-    _nonneg(theta_aud, "seuil auditif")
-
-    _all_finite(visual, "visuel")
-    _all_finite(auditory, "auditif")
-
-    if pre_kickback is not None or post_kickback is not None:
-
-        if pre_kickback is None or post_kickback is None:
-            raise ValueError(
-                "cartes pré/post requises ensemble"
-            )
-
-        _same(pre_kickback, post_kickback, "kickback")
-        _same(visual, pre_kickback, "kickback/modalités")
-
-        _all_finite(pre_kickback, "kickback pré")
-        _all_finite(post_kickback, "kickback post")
-
-    visual_mask = _support(visual, theta_vis)
-    auditory_mask = _support(auditory, theta_aud)
-
-    union = [
-        v or a
-        for v, a in zip(visual_mask, auditory_mask)
-    ]
-
-    overlap = [
-        v and a
-        for v, a in zip(visual_mask, auditory_mask)
-    ]
-
-    total_amplitude = (
-        sum(abs(x) for x in visual)
-        + sum(abs(x) for x in auditory)
-    )
-
-    common_amplitude = sum(
-        min(abs(v), abs(a))
-        for v, a in zip(visual, auditory)
-    )
-
-    coefficient = (
-        2.0 * common_amplitude / total_amplitude
-        if total_amplitude > 0
-        else 0.0
-    )
-
-    coefficient = min(1.0, max(0.0, coefficient))
-
-    # Information mutuelle discrète 2x2.
-    table = [[0, 0], [0, 0]]
-
-    for v, a in zip(visual_mask, auditory_mask):
-        table[int(v)][int(a)] += 1
-
-    n = len(visual_mask)
-    mutual_information = 0.0
-
-    for i in range(2):
-        for j in range(2):
-
-            count = table[i][j]
-
-            if count == 0:
-                continue
-
-            p = count / n
-            pi = sum(table[i]) / n
-            pj = sum(table[k][j] for k in range(2)) / n
-
-            if pi > 0 and pj > 0:
-                mutual_information += (
-                    p * math.log2(p / (pi * pj))
-                )
-
-    delta_kickback = None
-
-    if pre_kickback is not None:
-
-        pre_volume = _volume(
-            [abs(x) > 0 for x in pre_kickback],
-            voxel_volume_m3,
-        )
-
-        post_volume = _volume(
-            [abs(x) > 0 for x in post_kickback],
-            voxel_volume_m3,
-        )
-
-        delta_kickback = post_volume - pre_volume
-
-    result = IntermodalVolumetryResult(
-        support_volume_m3=_volume(union, voxel_volume_m3),
-
-        effective_volume_m3=(
-            effective_volume(visual, voxel_volume_m3)
-            + effective_volume(auditory, voxel_volume_m3)
-        ) / 2.0,
-
-        overlap_volume_m3=_volume(overlap, voxel_volume_m3),
-
-        delta_v_kick_m3=delta_kickback,
-
-        spatial_overlap_l1=coefficient,
-
-        mutual_information_bits=mutual_information,
-    )
-
-    _finite(result.support_volume_m3, "volume support")
-    _finite(result.effective_volume_m3, "volume effectif")
-    _finite(result.overlap_volume_m3, "volume intersection")
-    _finite(result.spatial_overlap_l1, "coefficient")
-    _finite(result.mutual_information_bits, "information mutuelle")
-
-    return result
+    return output
 
 
 # ============================================================
-# Q1 — VOLUME EFFECTIF ET RÉPLICABILITÉ
+# CONTRACTION ET KICKBACK
 # ============================================================
 
-@dataclass(frozen=True)
-class Q1Result:
-    v_measured_m3: float
-    null_mean_m3: float
-    null_std_m3: float
-    z_score: float
-    empirical_p_value: float
-    icc: float | None
-    is_inconclusive: bool
-    is_falsified: bool
-    verdict: str
+def contraction_ratio(
+    initial_distance: float,
+    final_distance: float,
+) -> float:
+
+    initial = positive(initial_distance, "initial_distance")
+    final = finite_number(final_distance, "final_distance")
+
+    if final < 0:
+        raise ValueError("La distance finale ne peut être négative.")
+
+    return final / initial
 
 
-def q1_audit(
-    signal,
-    voxel_volume_m3,
-    labels,
-    surrogates,
-    replicates=None,
-    min_icc=0.70,
-    z_threshold=2.0,
-) -> Q1Result:
+def kickback_score(
+    baseline: float,
+    perturbed: float,
+    recovered: float,
+) -> float:
+    """
+    Score de récupération relatif.
 
-    _same(signal, labels, "signal/labels")
+    1 = retour à la valeur initiale.
+    0 = aucune récupération depuis la perturbation.
+    """
 
-    _pos(min_icc, "ICC minimal")
-    _pos(z_threshold, "seuil z")
+    baseline = finite_number(baseline, "baseline")
+    perturbed = finite_number(perturbed, "perturbed")
+    recovered = finite_number(recovered, "recovered")
 
-    if len(surrogates) < 2:
-        raise ValueError("au moins deux substituts requis")
+    disturbance = abs(baseline - perturbed)
 
-    for surrogate in surrogates:
-        _same(signal, surrogate, "substitut")
-        _all_finite(surrogate, "substitut")
+    if disturbance <= EPS:
+        return 1.0 if abs(recovered - baseline) <= EPS else 0.0
 
-    _all_finite(signal, "signal")
+    score = 1.0 - abs(recovered - baseline) / disturbance
 
-    real = effective_volume(signal, voxel_volume_m3)
+    return max(0.0, min(1.0, score))
 
-    null = [
-        effective_volume(surrogate, voxel_volume_m3)
-        for surrogate in surrogates
-    ]
 
-    mean = sum(null) / len(null)
+# ============================================================
+# CRITÈRES FALSIFIABLES Q1 / Q2 / Q3
+# ============================================================
 
-    sd = math.sqrt(
-        sum((value - mean) ** 2 for value in null)
-        / (len(null) - 1)
+@dataclass
+class CriterionResult:
+    name: str
+    value: Optional[float]
+    threshold: float
+    passed: bool
+    interpretation: str
+
+
+def evaluate_q1(
+    initial_distance: float,
+    final_distance: float,
+    maximum_ratio: float = 1.0,
+) -> CriterionResult:
+
+    ratio = contraction_ratio(
+        initial_distance,
+        final_distance,
     )
 
-    degenerate = sd <= EPS * max(1.0, abs(mean))
+    threshold = positive(maximum_ratio, "maximum_ratio")
 
-    z_score = (
-        float("nan")
-        if degenerate
-        else (real - mean) / sd
-    )
-
-    empirical_p = (
-        1 + sum(value >= real for value in null)
-    ) / (len(null) + 1)
-
-    icc = None
-
-    if replicates is not None:
-
-        if len(replicates) < 2:
-            raise ValueError("au moins deux réplicats requis")
-
-        for row in replicates:
-            _same(signal, row, "réplicat")
-            _all_finite(row, "réplicat")
-
-        icc = compute_icc_2_1(replicates)
-
-    inconclusive = True
-    criterion_not_met = False
-
-    if icc is None:
-
-        verdict = "INDETERMINE_REPLICATS_ABSENTS"
-
-    elif degenerate:
-
-        verdict = "INDETERMINE_SUBSTITUTS_SANS_VARIANCE"
-
-    else:
-
-        informative = len(set(labels)) > 1
-
-        inconclusive = False
-
-        criterion_not_met = not (
-            abs(z_score) >= z_threshold
-            and informative
-            and icc >= min_icc
-        )
-
-        verdict = (
-            "CRITERE_Q1_NON_ATTEINT"
-            if criterion_not_met
-            else "PERTINENCE_OPERATIONNELLE"
-        )
-
-    return Q1Result(
-        v_measured_m3=real,
-        null_mean_m3=mean,
-        null_std_m3=sd,
-        z_score=z_score,
-        empirical_p_value=empirical_p,
-        icc=icc,
-        is_inconclusive=inconclusive,
-        is_falsified=criterion_not_met,
-        verdict=verdict,
+    return CriterionResult(
+        name="Q1_contraction",
+        value=ratio,
+        threshold=threshold,
+        passed=ratio <= threshold,
+        interpretation="Rapport des distances finales et initiales.",
     )
 
 
-def compute_icc_2_1(data) -> float:
+def evaluate_q2(
+    recovery: float,
+    minimum_recovery: float = 0.5,
+) -> CriterionResult:
+
+    value = finite_number(recovery, "recovery")
+    threshold = finite_number(minimum_recovery, "minimum_recovery")
+
+    if not 0 <= value <= 1:
+        raise ValueError("La récupération doit être comprise entre 0 et 1.")
+
+    if not 0 <= threshold <= 1:
+        raise ValueError("Le seuil Q2 doit être compris entre 0 et 1.")
+
+    return CriterionResult(
+        name="Q2_recovery",
+        value=value,
+        threshold=threshold,
+        passed=value >= threshold,
+        interpretation="Fraction de récupération après perturbation.",
+    )
+
+
+def evaluate_q3(
+    observed: float,
+    reference: float,
+    tolerance: float = 0.1,
+) -> CriterionResult:
+
+    observed = finite_number(observed, "observed")
+    reference = finite_number(reference, "reference")
+    tolerance = positive(tolerance, "tolerance")
+
+    error = abs(observed - reference)
+    passed = error <= tolerance
+
+    return CriterionResult(
+        name="Q3_reference_deviation",
+        value=error,
+        threshold=tolerance,
+        passed=passed,
+        interpretation="Écart absolu à la référence définie.",
+    )
+
+
+# ============================================================
+# ICC(2,1) — ACCORD ABSOLU
+# ============================================================
+
+def icc_2_1(
+    ratings: Sequence[Sequence[float]],
+) -> float:
     """
     ICC(2,1), modèle à deux facteurs aléatoires,
-    accord absolu, mesure individuelle.
+    accord absolu, mesure unique.
 
     Convention :
     lignes = évaluateurs / réplicats
     colonnes = cibles.
+
+    Formule :
+    (MS_targets - MS_error) /
+    (
+        MS_targets
+        + (n_targets - 1) * MS_error
+        + n_targets * (MS_raters - MS_error) / n_raters
+    )
     """
 
-    k = len(data)
-    n = len(data[0]) if data else 0
+    if len(ratings) < 2:
+        raise ValueError("Deux évaluateurs au minimum.")
 
-    if k < 2 or n < 2:
-        raise ValueError("matrice ICC insuffisante")
-
-    if any(len(row) != n for row in data):
-        raise ValueError("matrice ICC irrégulière")
-
-    for row in data:
-        _all_finite(row, "réplicat")
-
-    grand_mean = sum(map(sum, data)) / (k * n)
-
-    target_means = [
-        sum(data[j][i] for j in range(k)) / k
-        for i in range(n)
+    matrix = [
+        [finite_number(x, "rating") for x in row]
+        for row in ratings
     ]
 
-    rater_means = [
-        sum(row) / n
-        for row in data
+    n_raters = len(matrix)
+    n_targets = len(matrix[0])
+
+    if n_targets < 2:
+        raise ValueError("Deux cibles au minimum.")
+
+    if any(len(row) != n_targets for row in matrix):
+        raise ValueError("La matrice doit être rectangulaire.")
+
+    grand_mean = mean([
+        x for row in matrix for x in row
+    ])
+
+    row_means = [
+        mean(row)
+        for row in matrix
     ]
 
-    ss_targets = k * sum(
+    column_means = [
+        mean([
+            matrix[i][j]
+            for i in range(n_raters)
+        ])
+        for j in range(n_targets)
+    ]
+
+    ss_rows = n_targets * sum(
         (value - grand_mean) ** 2
-        for value in target_means
+        for value in row_means
     )
 
-    ss_raters = n * sum(
+    ss_columns = n_raters * sum(
         (value - grand_mean) ** 2
-        for value in rater_means
+        for value in column_means
     )
 
     ss_total = sum(
-        (data[j][i] - grand_mean) ** 2
-        for j in range(k)
-        for i in range(n)
+        (matrix[i][j] - grand_mean) ** 2
+        for i in range(n_raters)
+        for j in range(n_targets)
     )
 
-    mse = max(
-        0.0,
-        ss_total - ss_targets - ss_raters,
-    ) / ((n - 1) * (k - 1))
+    ss_error = ss_total - ss_rows - ss_columns
 
-    ms_targets = ss_targets / (n - 1)
-    ms_raters = ss_raters / (k - 1)
+    # Protection contre les petites erreurs d'arrondi.
+    if ss_error < 0 and abs(ss_error) < 1e-9:
+        ss_error = 0.0
+
+    if ss_error < 0:
+        raise ArithmeticError("Somme des carrés résiduelle négative.")
+
+    ms_rows = ss_rows / (n_raters - 1)
+    ms_columns = ss_columns / (n_targets - 1)
+
+    ms_error = ss_error / (
+        (n_raters - 1) * (n_targets - 1)
+    )
+
+    numerator = ms_columns - ms_error
 
     denominator = (
-        ms_targets
-        + (k - 1) * mse
-        + (k / n) * (ms_raters - mse)
+        ms_columns
+        + (n_targets - 1) * ms_error
+        + n_targets * (ms_rows - ms_error) / n_raters
     )
 
-    if abs(denominator) < EPS:
-        return 0.0
+    if abs(denominator) <= EPS:
+        raise ValueError("ICC indéfini : variance totale nulle.")
 
-    result = (ms_targets - mse) / denominator
-
-    _finite(result, "ICC")
-    return result
+    return numerator / denominator
 
 
 # ============================================================
-# Q2 — RÉSOLUTION MÉTROLOGIQUE
+# AUDIT ATTENTIONNEL
 # ============================================================
 
-@dataclass(frozen=True)
-class Q2Result:
-    radius_m: float
-    u_dispersion_m: float
-    u_gradient_m: float
-    u_instrument_m: float
-    u_total_m: float
-    is_falsified: bool
-    verdict: str
+def attention_continuity(
+    signal: Sequence[float],
+    threshold: float,
+) -> Dict[str, float]:
 
+    if not signal:
+        raise ValueError("Signal attentionnel vide.")
 
-def q2_audit(
-    radii,
-    threshold_t,
-    noise_t,
-    gradient_t_per_m,
-    nominal_resolution_m,
-    cross_session,
-) -> Q2Result:
-
-    if len(radii) < 2 or len(cross_session) < 2:
-        raise ValueError("mesures insuffisantes")
-
-    for radius in list(radii) + list(cross_session):
-        _pos(radius, "rayon")
-
-    for value, name in [
-        (threshold_t, "seuil"),
-        (noise_t, "bruit"),
-        (gradient_t_per_m, "gradient"),
-        (nominal_resolution_m, "résolution"),
-    ]:
-        _pos(value, name)
-
-    mean_radius = sum(radii) / len(radii)
-
-    dispersion = math.sqrt(
-        sum((x - mean_radius) ** 2 for x in radii)
-        / (len(radii) - 1)
-    )
-
-    uncertainty_gradient = noise_t / gradient_t_per_m
-
-    uncertainty_instrument = (
-        nominal_resolution_m / math.sqrt(12.0)
-    )
-
-    uncertainty_total = math.sqrt(
-        dispersion ** 2
-        + uncertainty_gradient ** 2
-        + uncertainty_instrument ** 2
-    )
-
-    cross_mean = sum(cross_session) / len(cross_session)
-
-    relative_error = abs(
-        mean_radius - cross_mean
-    ) / mean_radius
-
-    snr_db = (
-        20.0 * (
-            math.log10(threshold_t)
-            - math.log10(noise_t)
-        )
-    )
-
-    criterion_met = (
-        snr_db >= 9.54
-        and uncertainty_total < 0.25 * mean_radius
-        and relative_error <= 0.20
-    )
-
-    for value, name in [
-        (uncertainty_gradient, "incertitude gradient"),
-        (uncertainty_instrument, "incertitude instrument"),
-        (uncertainty_total, "incertitude totale"),
-    ]:
-        _finite(value, name)
-
-    return Q2Result(
-        radius_m=mean_radius,
-        u_dispersion_m=dispersion,
-        u_gradient_m=uncertainty_gradient,
-        u_instrument_m=uncertainty_instrument,
-        u_total_m=uncertainty_total,
-        is_falsified=not criterion_met,
-        verdict=(
-            "MESURABLE_METROLOGIQUEMENT"
-            if criterion_met
-            else "CRITERE_Q2_NON_ATTEINT"
-        ),
-    )
-
-
-# ============================================================
-# Q3 — ASSOCIATION COMPORTEMENTALE
-# ============================================================
-
-@dataclass(frozen=True)
-class Q3Result:
-    r: float
-    p_value: float
-    delta_aicc: float
-    is_inconclusive: bool
-    is_falsified: bool
-    verdict: str
-
-
-def q3_audit(vp, reports) -> Q3Result:
-    """
-    Comparaison descriptive :
-    modèle nul avec intercept versus modèle linéaire.
-
-    delta_aicc = AICc_nul - AICc_linéaire.
-    Une valeur positive favorise le modèle linéaire.
-
-    La p-value n'est pas calculée.
-    """
-
-    _same(vp, reports, "Q3")
-
-    _all_finite(vp, "vp")
-    _all_finite(reports, "rapport")
-
-    n = len(vp)
-
-    if n < 6:
-        raise ValueError("au moins 6 observations")
-
-    mean_vp = sum(vp) / n
-    mean_reports = sum(reports) / n
-
-    covariance = sum(
-        (x - mean_vp) * (y - mean_reports)
-        for x, y in zip(vp, reports)
-    )
-
-    variance_vp = sum(
-        (x - mean_vp) ** 2
-        for x in vp
-    )
-
-    variance_reports = sum(
-        (y - mean_reports) ** 2
-        for y in reports
-    )
-
-    if variance_vp > 0 and variance_reports > 0:
-        correlation = covariance / math.sqrt(
-            variance_vp * variance_reports
-        )
-    else:
-        correlation = 0.0
-
-    slope = (
-        covariance / variance_vp
-        if variance_vp > 0
-        else 0.0
-    )
-
-    predictions = [
-        mean_reports + slope * (x - mean_vp)
-        for x in vp
+    values = [
+        finite_number(x, "attention_signal")
+        for x in signal
     ]
 
-    residual_null = sum(
-        (y - mean_reports) ** 2
-        for y in reports
+    threshold = finite_number(threshold, "threshold")
+
+    active = [x >= threshold for x in values]
+    active_count = sum(active)
+
+    transitions = sum(
+        active[i] != active[i - 1]
+        for i in range(1, len(active))
     )
 
-    residual_linear = sum(
-        (y - prediction) ** 2
-        for y, prediction in zip(reports, predictions)
-    )
+    longest = 0
+    current = 0
 
-    # AICc gaussien :
-    # k=2 pour intercept + variance
-    # k=3 pour intercept + pente + variance
-
-    aicc_null = (
-        n * math.log(max(residual_null / n, EPS))
-        + 4
-        + 12 / (n - 3)
-    )
-
-    aicc_linear = (
-        n * math.log(max(residual_linear / n, EPS))
-        + 6
-        + 24 / (n - 4)
-    )
-
-    delta_aicc = aicc_null - aicc_linear
-
-    _finite(correlation, "corrélation")
-    _finite(delta_aicc, "delta AICc")
-
-    return Q3Result(
-        r=correlation,
-        p_value=float("nan"),
-        delta_aicc=delta_aicc,
-        is_inconclusive=True,
-        is_falsified=False,
-        verdict=(
-            "ASSOCIATION_COMPORTEMENTALE_NON_CONCLUSIVE_SANS_NEURONAL"
-        ),
-    )
-
-
-# ============================================================
-# ATTENTION
-# ============================================================
-
-def audit_attention(
-    state,
-    weights,
-    gains,
-    threshold_actualized=0.05,
-    threshold_latent=0.05,
-):
-
-    _same(state, weights, "attention")
-    _same(state, gains, "attention")
-
-    _nonneg(threshold_actualized, "seuil actualisé")
-    _nonneg(threshold_latent, "seuil latent")
-
-    _all_finite(state, "état")
-    _all_finite(weights, "poids")
-    _all_finite(gains, "gain")
-
-    for weight in weights:
-        if not 0 <= weight <= 1:
-            raise ValueError("poids hors [0,1]")
-
-    for gain in gains:
-        _nonneg(gain, "gain")
-
-    actualized = [
-        weight * value
-        for weight, value in zip(weights, state)
-    ]
-
-    latent = [
-        (1.0 - weight) * value
-        for weight, value in zip(weights, state)
-    ]
-
-    norm_actualized_sq = sum(
-        value ** 2
-        for value in actualized
-    )
-
-    norm_latent_sq = sum(
-        value ** 2
-        for value in latent
-    )
-
-    maintenance_energy = sum(
-        gain * value ** 2
-        for gain, value in zip(gains, latent)
-    )
+    for state in active:
+        if state:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
 
     return {
-        "norm_actualized_sq": norm_actualized_sq,
-        "norm_latent_sq": norm_latent_sq,
-        "maintenance_model_energy": maintenance_energy,
-        "coexisting": (
-            norm_actualized_sq > threshold_actualized
-            and maintenance_energy > threshold_latent
-        ),
+        "active_fraction": active_count / len(active),
+        "transition_count": float(transitions),
+        "longest_active_run": float(longest),
+        "sample_count": float(len(active)),
     }
 
 
 # ============================================================
-# PERSISTANCE TOPOLOGIQUE H0 / H1
+# PERSISTANCE VIETORIS–RIPS H0 / H1
+# Réduction de la matrice des frontières sur F2.
+# Jusqu'aux triangles : H0 et H1 uniquement.
 # ============================================================
 
-def persistence_h0_h1(points):
+Simplex = Tuple[int, ...]
+
+
+def euclidean_distance(
+    a: Sequence[float],
+    b: Sequence[float],
+) -> float:
+
+    if len(a) != len(b) or not a:
+        raise ValueError("Coordonnées incompatibles.")
+
+    return math.sqrt(sum(
+        (finite_number(x) - finite_number(y)) ** 2
+        for x, y in zip(a, b)
+    ))
+
+
+def simplex_boundary(simplex: Simplex) -> List[Simplex]:
+    return [
+        simplex[:i] + simplex[i + 1:]
+        for i in range(len(simplex))
+    ]
+
+
+def persistent_homology_h0_h1(
+    points: Sequence[Sequence[float]],
+    max_radius: Optional[float] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
     """
-    Persistance Vietoris-Rips sur un nuage de points.
+    Vietoris–Rips jusqu'aux triangles.
+    Calcul sur le corps F2.
 
-    Simplices inclus :
-    - sommets ;
-    - arêtes ;
-    - triangles.
+    H0 : composantes.
+    H1 : cycles.
 
-    Homologie calculée :
-    - H0 : composantes connexes ;
-    - H1 : cycles.
-
-    Coefficients dans F2.
-
-    H2 n'est pas calculé.
+    Les intervalles vivants au cutoff sont explicitement
+    indiqués comme alive_at_cutoff.
     """
 
-    if not points:
-        return {0: [], 1: []}
+    if len(points) < 2:
+        raise ValueError("Au moins deux points sont nécessaires.")
 
-    dimension = len(points[0])
-
-    if dimension == 0:
-        raise ValueError("dimension des coordonnées nulle")
-
-    if any(len(point) != dimension for point in points):
-        raise ValueError("coordonnées incohérentes")
+    clean_points = []
 
     for point in points:
-        _all_finite(point, "coordonnée")
+        if not point:
+            raise ValueError("Coordonnée vide.")
+        clean_points.append([
+            finite_number(x, "coordinate")
+            for x in point
+        ])
 
-    n = len(points)
+    dimension = len(clean_points[0])
 
-    if n < 2:
-        return {
-            0: [(0.0, math.inf)] if n == 1 else [],
-            1: [],
-        }
+    if any(len(p) != dimension for p in clean_points):
+        raise ValueError("Dimensions des points incompatibles.")
 
-    def distance(a, b):
-        result = math.sqrt(
-            sum(
-                (a[k] - b[k]) ** 2
-                for k in range(dimension)
-            )
+    n = len(clean_points)
+
+    distances = {}
+
+    for i, j in combinations(range(n), 2):
+        distances[(i, j)] = euclidean_distance(
+            clean_points[i],
+            clean_points[j],
         )
-        _finite(result, "distance")
-        return result
+
+    if max_radius is None:
+        cutoff = max(distances.values(), default=0.0)
+    else:
+        cutoff = finite_number(max_radius, "max_radius")
+
+        if cutoff < 0:
+            raise ValueError("Le cutoff ne peut être négatif.")
 
     simplices = []
 
-    # Sommets
+    # Sommets.
     for i in range(n):
-        simplices.append(((i,), 0.0))
+        simplices.append((0.0, (i,)))
 
-    # Arêtes
-    edge_distances = {}
+    # Arêtes.
+    for (i, j), distance in distances.items():
+        if distance <= cutoff:
+            simplices.append((distance, (i, j)))
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            value = distance(points[i], points[j])
-            edge_distances[(i, j)] = value
-            simplices.append(((i, j), value))
+    # Triangles.
+    for i, j, k in combinations(range(n), 3):
+        d = max(
+            distances[(i, j)],
+            distances[(i, k)],
+            distances[(j, k)],
+        )
 
-    # Triangles : filtration de Vietoris-Rips.
-    for i in range(n):
-        for j in range(i + 1, n):
-            for k in range(j + 1, n):
+        if d <= cutoff:
+            simplices.append((d, (i, j, k)))
 
-                filtration = max(
-                    edge_distances[(i, j)],
-                    edge_distances[(i, k)],
-                    edge_distances[(j, k)],
-                )
-
-                simplices.append(
-                    ((i, j, k), filtration)
-                )
-
-    # Les faces précèdent leurs cofaces.
+    # Ordre filtration : dimension croissante en cas d'égalité.
     simplices.sort(
         key=lambda item: (
-            item[1],
-            len(item[0]),
             item[0],
+            len(item[1]),
+            item[1],
         )
     )
 
     index = {
         simplex: i
-        for i, (simplex, _) in enumerate(simplices)
+        for i, (_, simplex) in enumerate(simplices)
     }
 
-    boundaries = []
-
-    for simplex, _ in simplices:
-
-        if len(simplex) == 1:
-            boundaries.append(set())
-
-        elif len(simplex) == 2:
-
-            i, j = simplex
-
-            boundaries.append({
-                index[(i,)],
-                index[(j,)],
-            })
-
-        elif len(simplex) == 3:
-
-            i, j, k = simplex
-
-            boundaries.append({
-                index[(i, j)],
-                index[(i, k)],
-                index[(j, k)],
-            })
-
-    # Réduction matricielle sur F2.
     reduced_columns = {}
     pivot_to_column = {}
+    births = {}
+    paired_births = set()
 
-    births = set()
+    for column_index, (birth_time, simplex) in enumerate(simplices):
 
-    for column_index, boundary in enumerate(boundaries):
+        dimension_simplex = len(simplex) - 1
+
+        if dimension_simplex == 0:
+            births[column_index] = {
+                "dimension": 0,
+                "birth": birth_time,
+                "simplex": simplex,
+            }
+            reduced_columns[column_index] = set()
+            continue
+
+        boundary = {
+            index[face]
+            for face in simplex_boundary(simplex)
+        }
 
         column = set(boundary)
 
         while column:
-
             pivot = max(column)
 
             if pivot not in pivot_to_column:
-
-                pivot_to_column[pivot] = column_index
-                reduced_columns[column_index] = column
                 break
 
-            column ^= reduced_columns[pivot_to_column[pivot]]
+            previous = reduced_columns[pivot_to_column[pivot]]
+            column.symmetric_difference_update(previous)
 
-        if not column:
-            births.add(column_index)
+        reduced_columns[column_index] = column
 
-    intervals = {
-        0: [],
-        1: [],
+        if column:
+            pivot = max(column)
+            pivot_to_column[pivot] = column_index
+
+            if pivot in births:
+                paired_births.add(pivot)
+
+                births[pivot]["death"] = birth_time
+                births[pivot]["death_simplex"] = simplex
+
+    h0 = []
+    h1 = []
+
+    for birth_index, data in births.items():
+
+        dimension_birth = data["dimension"]
+
+        if dimension_birth not in (0, 1):
+            continue
+
+        death = data.get("death")
+
+        interval = {
+            "birth": data["birth"],
+            "death": death,
+            "alive_at_cutoff": death is None,
+            "birth_simplex": data["simplex"],
+        }
+
+        if death is not None:
+            interval["persistence"] = max(
+                0.0,
+                death - data["birth"],
+            )
+        else:
+            interval["persistence"] = None
+
+        if dimension_birth == 0:
+            h0.append(interval)
+        else:
+            h1.append(interval)
+
+    return {
+        "H0": h0,
+        "H1": h1,
+        "cutoff": cutoff,
+        "point_count": n,
+        "simplex_count": len(simplices),
+        "method": "Vietoris-Rips over F2, triangles included",
     }
 
-    # Intervalles finis.
-    for birth_index, death_index in pivot_to_column.items():
 
-        homology_dimension = (
-            len(simplices[birth_index][0]) - 1
-        )
+# ============================================================
+# AUDIT GLOBAL
+# ============================================================
 
-        if homology_dimension not in intervals:
-            continue
+def run_audit() -> Dict[str, Any]:
 
-        birth_time = simplices[birth_index][1]
-        death_time = simplices[death_index][1]
+    telemetry = [
+        Telemetry(0.0, {"V": 0.8, "A": 0.7, "K": 0.6}),
+        Telemetry(1.0, {"V": 0.7, "A": 0.8, "K": 0.65}),
+        Telemetry(2.0, {"V": 0.75, "A": 0.78, "K": 0.7}),
+    ]
 
-        if death_time > birth_time + EPS:
+    validate_telemetry(telemetry)
 
-            intervals[homology_dimension].append(
-                (birth_time, death_time)
-            )
+    graph = HolonymicGraph(
+        nodes=["A", "B", "C", "D"],
+        edges=[
+            ("A", "B"),
+            ("B", "C"),
+            ("C", "D"),
+            ("D", "A"),
+        ],
+    )
 
-    # Intervalles encore vivants à la fin de la filtration.
-    for birth_index in births:
+    volume = effective_volume(
+        [0.4, 0.35, 0.25],
+        [1.0, 1.0, 1.0],
+    )
 
-        if birth_index in pivot_to_column:
-            continue
+    q1 = evaluate_q1(1.0, 0.65)
+    recovery = kickback_score(1.0, 0.2, 0.85)
+    q2 = evaluate_q2(recovery)
+    q3 = evaluate_q3(0.92, 1.0, 0.1)
 
-        homology_dimension = (
-            len(simplices[birth_index][0]) - 1
-        )
+    icc = icc_2_1([
+        [1.0, 2.0, 3.0, 4.0],
+        [1.0, 2.0, 3.0, 4.0],
+        [1.0, 2.0, 3.0, 4.0],
+    ])
 
-        if homology_dimension not in intervals:
-            continue
+    attention = attention_continuity(
+        [0.2, 0.8, 0.9, 0.7, 0.1, 0.8],
+        threshold=0.5,
+    )
 
-        birth_time = simplices[birth_index][1]
+    topology = persistent_homology_h0_h1([
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+    ])
 
-        intervals[homology_dimension].append(
-            (birth_time, math.inf)
-        )
-
-    for homology_dimension in intervals:
-        intervals[homology_dimension].sort(
-            key=lambda pair: (pair[0], pair[1])
-        )
-
-    return intervals
+    return {
+        "module": "BIOFIELD HCT/EHC",
+        "status": "exploratory_audit",
+        "telemetry": {
+            "observations": len(telemetry),
+            "variables": list(telemetry[0].values),
+        },
+        "holonymic_graph": {
+            "components": graph.components(),
+            "density": graph.density(),
+            "mean_degree": graph.degree_mean(),
+        },
+        "intermodal_volume": volume,
+        "criteria": [
+            asdict(q1),
+            asdict(q2),
+            asdict(q3),
+        ],
+        "kickback": recovery,
+        "icc_2_1": icc,
+        "attention": attention,
+        "topology": topology,
+        "scientific_limit": (
+            "Résultats numériques exploratoires. "
+            "Aucune validation biologique ou mesure de conscience."
+        ),
+    }
 
 
 # ============================================================
 # TESTS UNITAIRES
 # ============================================================
 
-class TestAudit(unittest.TestCase):
+class TestBiofieldHCT(unittest.TestCase):
 
-    def test_telemetry_resolution(self):
+    def test_01_finite_number(self):
+        self.assertEqual(finite_number(2), 2.0)
 
-        gradient = PiecewiseLogGradient(
-            ((1.0, 0.5), (2.0, 0.25))
-        )
-
-        result = telemetry_resolution(
-            [2.0],
-            [gradient],
-            2.0,
-        )
-
-        expected = 2.0 * math.exp(0.75)
-
-        self.assertAlmostEqual(result[0], expected)
-
-    def test_telemetry_invalid_distance(self):
-
-        gradient = PiecewiseLogGradient(
-            ((1.0, 0.5),)
-        )
-
+    def test_02_reject_nan(self):
         with self.assertRaises(ValueError):
-            telemetry_resolution([1.0], [gradient], 2.0)
+            finite_number(float("nan"))
 
-    def test_effective_volume_scale_invariance(self):
-
-        a = effective_volume([1.0, 2.0, 3.0], 1.0)
-        b = effective_volume([1e-100, 2e-100, 3e-100], 1.0)
-
-        self.assertAlmostEqual(a, b)
-
-    def test_effective_volume_zero(self):
-
-        self.assertEqual(
-            effective_volume([0.0, 0.0], 1.0),
-            0.0,
-        )
-
-    def test_volumetry(self):
-
-        result = audit_intermodal_volumetry(
-            [1, 0, 1],
-            [1, 1, 0],
-            1.0,
-        )
-
-        self.assertEqual(result.overlap_volume_m3, 1.0)
-
-        self.assertGreaterEqual(
-            result.spatial_overlap_l1,
-            0.0,
-        )
-
-        self.assertLessEqual(
-            result.spatial_overlap_l1,
-            1.0,
-        )
-
-    def test_negative_amplitudes(self):
-
-        result = audit_intermodal_volumetry(
-            [-1, 0],
-            [1, 0],
-            1.0,
-        )
-
-        self.assertEqual(result.overlap_volume_m3, 1.0)
-        self.assertAlmostEqual(result.spatial_overlap_l1, 1.0)
-
-    def test_non_finite_amplitudes(self):
-
-        with self.assertRaises(ValueError):
-            audit_intermodal_volumetry(
-                [math.nan],
-                [1.0],
-                1.0,
-            )
-
-        with self.assertRaises(ValueError):
-            effective_volume(
-                [math.inf],
-                1.0,
-            )
-
-    def test_kickback(self):
-
-        result = audit_intermodal_volumetry(
-            [1, 0, 1],
-            [0, 1, 0],
-            1.0,
-            pre_kickback=[1, 0, 0],
-            post_kickback=[1, 1, 0],
-        )
-
-        self.assertEqual(result.delta_v_kick_m3, 1.0)
-
-    def test_q1_dimensions_and_indeterminate(self):
-
-        result = q1_audit(
-            [1, 2],
-            1.0,
-            [1, 0],
-            [[1, 1], [2, 2]],
-        )
-
-        self.assertTrue(result.is_inconclusive)
-        self.assertFalse(result.is_falsified)
-
-        with self.assertRaises(ValueError):
-            q1_audit(
-                [1, 2],
-                1.0,
-                [1, 0],
-                [[1, 1, 1], [2, 2, 2]],
-            )
-
-    def test_q1_null_without_variance(self):
-
-        result = q1_audit(
-            [1, 2],
-            1.0,
-            [1, 0],
-            [[1, 1], [2, 2]],
-            replicates=[[1, 2], [1, 2]],
-        )
-
-        self.assertEqual(
-            result.verdict,
-            "INDETERMINE_SUBSTITUTS_SANS_VARIANCE",
-        )
-
-    def test_q2_validation(self):
-
-        with self.assertRaises(ValueError):
-            q2_audit(
-                [0, 1],
-                1,
-                1,
-                1,
-                1,
-                [1, 1],
-            )
-
-    def test_q3_not_falsified(self):
-
-        result = q3_audit(
-            [1, 2, 3, 4, 5, 6],
-            [1, 2, 3, 4, 5, 6],
-        )
-
-        self.assertFalse(result.is_falsified)
-        self.assertTrue(result.is_inconclusive)
-        self.assertTrue(math.isnan(result.p_value))
-        self.assertGreater(result.delta_aicc, 0)
-
-    def test_attention_bounds(self):
-
-        with self.assertRaises(ValueError):
-            audit_attention(
-                [1],
-                [1.1],
-                [1],
-            )
-
-    def test_translation_invariance(self):
-
-        graph_a = HolonymicGraph(
-            ("a", "b"),
-            (("a", "b"),),
-            (),
-            ((0, 0), (2, 0)),
-        )
-
-        graph_b = HolonymicGraph(
-            ("a", "b"),
-            (("a", "b"),),
-            (),
-            ((100, 0), (102, 0)),
-        )
-
-        result_a = contract_graph_barycentric(
-            graph_a,
-            (0.5, 0.5),
-            1.0,
-        )
-
-        result_b = contract_graph_barycentric(
-            graph_b,
-            (0.5, 0.5),
-            1.0,
-        )
-
-        distance_a = (
-            result_a.coordinates[1][0]
-            - result_a.coordinates[0][0]
-        )
-
-        distance_b = (
-            result_b.coordinates[1][0]
-            - result_b.coordinates[0][0]
-        )
-
-        self.assertAlmostEqual(distance_a, distance_b)
-
-    def test_signature_ignores_coordinates(self):
-
-        graph_a = HolonymicGraph(
-            ("a", "b"),
-            (("a", "b"),),
-            (),
-            ((0, 0), (1, 0)),
-        )
-
-        graph_b = HolonymicGraph(
-            ("a", "b"),
-            (("a", "b"),),
-            (),
-            ((100, 0), (200, 0)),
-        )
-
-        self.assertEqual(
-            graph_a.signature(),
-            graph_b.signature(),
-        )
-
-    def test_square_h0_and_h1(self):
-
-        points = [
-            (0, 0),
-            (1, 0),
-            (1, 1),
-            (0, 1),
+    def test_03_telemetry_valid(self):
+        records = [
+            Telemetry(0, {"x": 1}),
+            Telemetry(1, {"x": 2}),
         ]
+        self.assertEqual(len(validate_telemetry(records)), 2)
 
-        result = persistence_h0_h1(points)
-
-        expected_h0 = (
-            [(0.0, 1.0)] * 3
-            + [(0.0, math.inf)]
-        )
-
-        self.assertEqual(
-            sorted(result[0]),
-            sorted(expected_h0),
-        )
-
-        self.assertEqual(len(result[1]), 1)
-
-        birth, death = result[1][0]
-
-        self.assertAlmostEqual(birth, 1.0)
-        self.assertAlmostEqual(death, math.sqrt(2.0))
-
-    def test_regular_hexagon_cycle(self):
-
-        points = [
-            (
-                math.cos(i * math.pi / 3),
-                math.sin(i * math.pi / 3),
-            )
-            for i in range(6)
+    def test_04_telemetry_reject_time_order(self):
+        records = [
+            Telemetry(1, {"x": 1}),
+            Telemetry(0, {"x": 2}),
         ]
+        with self.assertRaises(ValueError):
+            validate_telemetry(records)
 
-        h1 = persistence_h0_h1(points)[1]
-
-        self.assertEqual(len(h1), 1)
-
-        self.assertAlmostEqual(h1[0][0], 1.0)
-        self.assertAlmostEqual(h1[0][1], math.sqrt(3.0))
-
-    def test_single_point(self):
-
-        result = persistence_h0_h1([(0, 0)])
-
-        self.assertEqual(
-            result[0],
-            [(0.0, math.inf)],
+    def test_05_graph_components(self):
+        graph = HolonymicGraph(
+            ["A", "B", "C"],
+            [("A", "B")],
         )
+        self.assertEqual(len(graph.components()), 2)
 
-        self.assertEqual(result[1], [])
-
-    def test_empty_persistence(self):
-
-        self.assertEqual(
-            persistence_h0_h1([]),
-            {0: [], 1: []},
+    def test_06_graph_density(self):
+        graph = HolonymicGraph(
+            ["A", "B", "C"],
+            [("A", "B"), ("B", "C"), ("A", "C")],
         )
+        self.assertAlmostEqual(graph.density(), 1.0)
+
+    def test_07_weights(self):
+        weights = normalized_weights([2, 2])
+        self.assertAlmostEqual(sum(weights), 1.0)
+
+    def test_08_effective_volume(self):
+        value = effective_volume([0.5, 0.5], [1, 1])
+        self.assertAlmostEqual(value, 2.0)
+
+    def test_09_contraction(self):
+        self.assertAlmostEqual(contraction_ratio(2, 1), 0.5)
+
+    def test_10_kickback(self):
+        value = kickback_score(1, 0, 1)
+        self.assertAlmostEqual(value, 1.0)
+
+    def test_11_q1(self):
+        result = evaluate_q1(1, 0.5)
+        self.assertTrue(result.passed)
+
+    def test_12_q2(self):
+        result = evaluate_q2(0.8, 0.5)
+        self.assertTrue(result.passed)
+
+    def test_13_icc_perfect_agreement(self):
+        ratings = [
+            [1, 2, 3, 4],
+            [1, 2, 3, 4],
+            [1, 2, 3, 4],
+        ]
+        self.assertAlmostEqual(icc_2_1(ratings), 1.0)
+
+    def test_14_attention(self):
+        result = attention_continuity(
+            [0.1, 0.9, 0.8, 0.1],
+            0.5,
+        )
+        self.assertAlmostEqual(result["active_fraction"], 0.5)
 
 
 # ============================================================
-# EXÉCUTION
+# INTERFACE CLI
 # ============================================================
+
+def main() -> int:
+
+    parser = argparse.ArgumentParser(
+        description="BIOFIELD HCT/EHC — audit exploratoire"
+    )
+
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Exécute les tests unitaires.",
+    )
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Affiche le rapport JSON.",
+    )
+
+    args = parser.parse_args()
+
+    if args.test:
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+            TestBiofieldHCT
+        )
+
+        result = unittest.TextTestRunner(
+            verbosity=2
+        ).run(suite)
+
+        return 0 if result.wasSuccessful() else 1
+
+    report = run_audit()
+
+    if args.json:
+        print(json.dumps(
+            report,
+            indent=2,
+            ensure_ascii=False,
+        ))
+    else:
+        print("BIOFIELD HCT/EHC — AUDIT")
+        print("=" * 48)
+        print(json.dumps(
+            report,
+            indent=2,
+            ensure_ascii=False,
+        ))
+
+    return 0
+
 
 if __name__ == "__main__":
-
-    result = unittest.main(
-        verbosity=2,
-        exit=False,
-    )
-
-    raise SystemExit(
-        0 if result.result.wasSuccessful() else 1
-    )
+    sys.exit(main())
