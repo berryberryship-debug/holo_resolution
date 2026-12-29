@@ -8,7 +8,7 @@ BIOFIELD MODEL — Holonymic Contraction, Intermodal Volumetry & Falsifiability 
 Auteur   : Xioranne Lessard
 Labo     : Axiomes Base Labs
 Fichier  : biofield_holonymic_contraction_and_falsifiability_audit.py
-Statut   : v2.3-aligned (Hardened) + Physical Rigor Overlay 1.0
+Statut   : v2.3-aligned (Hardened) + Physical Rigor Overlay 1.1
 
 ==================================================================================
 SYSTEME D'UNITES (SI, CODATA 2018) :
@@ -20,7 +20,7 @@ CONVENTIONS DIMENSIONNELLES (verifiables) :
     [V(r)]   = m^3
     [dE/dr]  = J/m   ==>  [baseline_loss] = J/m,  [kappa0] = J/m
     [beta]   = 1     (exposant, sans dimension)
-    [A(d)]   = 1     ==>  [depth_scale] = m       (loi Boltzmann/Arrhenius)
+    [A(d)]   = 1     ==>  [depth_scale] = m       (loi exponentielle phenomenologique)
     [u(dr)]  = m     (delta_r / sqrt(12), rectangulaire GUM)
     [u_grad] = m
     [SNR]    = 1
@@ -266,9 +266,14 @@ def regularized_incomplete_beta(a: float, b: float, x: float) -> float:
     return min(1.0, max(0.0, result))
 
 
-def student_t_p_value(t_stat: float, df: int) -> float:
-    """P-valeur bilaterale exacte pour la distribution t de Student."""
-    df_val = require_int_positive(df, "df")
+def student_t_p_value(t_stat: float, df: float) -> float:
+    """
+    P-valeur bilaterale pour la distribution t de Student.
+
+    Accepte un df reel strictement positif (Welch-Satterthwaite peut
+    produire des degres de liberte effectifs non entiers).
+    """
+    df_val = require_positive(df, "df")
     require_not_bool(t_stat, "t_stat")
     if isinstance(t_stat, (str, bytes, bytearray)):
         raise TypeError(f"t_stat doit etre numerique, recu {type(t_stat).__name__}.")
@@ -378,18 +383,18 @@ def gum_expanded_uncertainty(
                 upper = mid
         k = 0.5 * (lower + upper)
     else:
-        df_int = max(1, int(round(nu_eff)))
+        # Utiliser nu_eff reel (Welch-Satterthwaite) sans arrondi.
         lower, upper = 0.0, 1.0
         # Etendre la borne superieure jusqu'a ce que p(upper) < target
         for _ in range(60):
-            if student_t_p_value(upper, df_int) <= target_two_tailed:
+            if student_t_p_value(upper, nu_eff) <= target_two_tailed:
                 break
             upper *= 2.0
             if upper > 1e10:
                 break
         for _ in range(100):
             mid = 0.5 * (lower + upper)
-            if student_t_p_value(mid, df_int) > target_two_tailed:
+            if student_t_p_value(mid, nu_eff) > target_two_tailed:
                 lower = mid
             else:
                 upper = mid
@@ -1289,8 +1294,9 @@ def latent_availability(depth: float, depth_scale: float, baseline: float = 1.0)
     """
     Convention v2.3 : A(d) = baseline * exp(-depth / depth_scale).
 
-    Interpretation physique : loi de Boltzmann/Arrhenius
-    (facteur d'activation thermique generalise), avec [depth_scale] = m.
+    Loi exponentielle phenomenologique de disponibilite latente.
+    Aucune energie d'activation, temperature ou constante de Boltzmann
+    n'intervient dans cette expression ; [depth_scale] = m.
     """
     d = require_nonnegative(depth, "depth")
     s = require_positive(depth_scale, "depth_scale")
@@ -1376,7 +1382,9 @@ class Q2ExperimentalMeasurabilityResult:
     coverage_factor_k: float = 2.0
     relative_expanded_uncertainty_pct: float = 0.0
     thermal_noise_floor_j: float = 0.0
-    sensor_beats_thermal_floor: bool = True
+    # None : comparaison joules (thermique) vs teslas (capteur) non definie
+    # sans modele de couplage ; ne pas conclure a un "battement" du plancher.
+    sensor_beats_thermal_floor: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -1428,7 +1436,7 @@ def audit_q1_biological_pertinence(
     """
     Q1 : Teste la modulation fonctionnelle face a des substituts nuls reels.
 
-    Hypotheses :
+    Hypotheses (criteres operationnels du modele) :
         H0 (non-pertinent) : V_p_mesure ~ V_p_nul  OU  MI_corrigee <= 0.02 bit
                              OU  ICC(2,1) < 0.70
         H1 (pertinent)     : V_p_mesure distinct des nuls  ET  MI > 0.02  ET  ICC >= 0.70
@@ -1437,6 +1445,7 @@ def audit_q1_biological_pertinence(
         - Var(null) == 0 : pas de faux z-score par /EPSILON (tolerance)
         - MI : correction de biais Miller-Madow (raw conservee)
         - Absence de replicats : statut INDETERMINE (pas REFUTE)
+        - Validation statistique operationnelle != preuve ontologique
     """
     require_sequence_not_bytes(active_voxel_amplitudes, "active_voxel_amplitudes")
     require_sequence_not_bytes(task_labels, "task_labels")
@@ -1602,9 +1611,13 @@ def audit_q2_experimental_measurability(
 
     Reference thermique (Johnson-Nyquist) :
         Si bandwidth_hz fourni : P_therm = k_B * T * B (J) est calcule
-        et expose dans `thermal_noise_floor_j` comme plancher physique de reference.
+        et expose dans `thermal_noise_floor_j` comme reference energetique
+        theorique uniquement. Cette grandeur (joules) n'est PAS directement
+        comparable au bruit magnetique du capteur (teslas). Aucune conclusion
+        du type "le capteur bat le plancher thermique" n'est tiree sans
+        modele de couplage et conversion d'unites.
 
-    Seuils physiques (conventions du modele) :
+    Seuils operationnels du modele (pas une impossibilite universelle) :
         SNR >= 3, sigma_total/r < 0.25, err <= 20%
     """
     require_sequence_not_bytes(measured_radii_m, "measured_radii_m")
@@ -1641,12 +1654,15 @@ def audit_q2_experimental_measurability(
         confidence=0.95,
     )
 
-    # --- Reference thermique (Johnson-Nyquist) ---
+    # --- Reference thermique (Johnson-Nyquist, energie pure) ---
+    # Grandeur en joules : reference theorique uniquement.
+    # Pas de comparaison directe avec le bruit magnetique (teslas).
     thermal_noise_j = 0.0
     if bandwidth_hz is not None:
         b_hz = require_positive(bandwidth_hz, "bandwidth_hz")
         thermal_noise_j = _K_BOLTZMANN * temp_k * b_hz
-    sensor_beats_thermal = (noise > 0.0)  # capteur > 0 est toujours vrai (require_positive)
+    # Indetermine : conversion J <-> T non definie sans modele de couplage.
+    sensor_beats_thermal: Optional[bool] = None
 
     mean_sess2 = math.fsum(radii_2) / len(radii_2)
     sym_ref = 0.5 * (abs(mean_r) + abs(mean_sess2))
@@ -1663,8 +1679,9 @@ def audit_q2_experimental_measurability(
 
     relative_U_pct = (100.0 * u_c_expanded / mean_r) if mean_r > 0.0 else math.inf
 
+    # Verdict operationnel (conditions testees), pas impossibilite universelle.
     verdict = ("MESURABLE_METROLOGIQUEMENT" if not is_falsified
-               else "REFUTE_EXPERIMENTALEMENT_NON_MESURABLE")
+               else "MESURABILITE_NON_ETABLIE")
     note = (
         f"SNR={snr_db:.2f} dB (ratio={snr:.3f}), u_tot={sigma_total*1e3:.2f} mm, "
         f"U_95={u_c_expanded*1e3:.2f} mm (k={k_95:.2f}, nu_eff={nu_eff:.1f}), "
@@ -1704,18 +1721,20 @@ def audit_q3_behavioral_coupling(
     """
     Q3 : Covariance statistique V_p <-> rapports subjectifs.
 
-    Hypotheses :
+    Hypotheses (criteres operationnels du modele) :
         H0 (pas de couplage) : r = 0  OU  p >= 0.01  OU  Delta-AICc <= 2
         H1 (couplage candidat) : r != 0  ET  p < 0.01  ET  Delta-AICc > 2
 
     Verrou ontologique ABSOLU :
         ontological_identity_proven = False
-        (une covariance n'est PAS un correlat neuronal - NCC)
+        (une covariance n'est PAS un correlat neuronal - NCC ;
+         ne demontre jamais une preuve de conscience)
 
     Limites :
         - Observations supposees independantes (pas de correction d'autocorrelation)
         - AICc suppose des residus gaussiens (non verifie)
         - n >= 6 requis (minimum pour DoF AICc)
+        - Couplage statistique candidat != identite ontologique
     """
     require_sequence_not_bytes(v_p_series, "v_p_series")
     require_sequence_not_bytes(subjective_reports, "subjective_reports")
@@ -2253,6 +2272,7 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
 
         res_low_snr = audit_q2_experimental_measurability(r1, 2.999e-13, 1e-13, 1e-10, 0.01, r2)
         self.assertFalse(res_low_snr.is_physically_resolvable)
+        self.assertEqual(res_low_snr.verdict, "MESURABILITE_NON_ETABLIE")
 
         with self.assertRaises(ValueError):
             audit_q2_experimental_measurability(r1, 1e-12, 1e-13, 1e-10, -0.01, r2)
@@ -2324,7 +2344,7 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         self.assertGreater(res.energy_budget.conservation_residual_j, 0.0)
 
     def test_38_gum_welch_satterthwaite_and_coverage_factor(self) -> None:
-        """Verrou : GUM etendu avec nu_eff et k_95."""
+        """Verrou : GUM etendu avec nu_eff et k_95 (DoF reels, sans arrondi)."""
         u_large, nu_large, k_large = gum_expanded_uncertainty(
             (1.0, 1.0), (math.inf, math.inf), confidence=0.95
         )
@@ -2338,8 +2358,18 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         self.assertAlmostEqual(nu_small, 3.0, places=6)
         self.assertAlmostEqual(u_small, k_small * 1.0, places=6)
 
+        # DoF non entier (Welch-Satterthwaite) : pas d'arrondi
+        u_frac, nu_frac, k_frac = gum_expanded_uncertainty(
+            (1.0, 0.5), (4.5, 7.0), confidence=0.95
+        )
+        self.assertFalse(nu_frac == int(nu_frac))  # non entier
+        self.assertGreater(nu_frac, 0.0)
+        self.assertGreater(k_frac, k_large)
+        # student_t_p_value accepte df reel
+        self.assertAlmostEqual(student_t_p_value(0.0, 3.7), 1.0, places=12)
+
     def test_39_q2_includes_expanded_uncertainty_and_thermal_floor(self) -> None:
-        """Verrou : Q2 expose U_95, nu_eff, k, bruit thermique."""
+        """Verrou : Q2 expose U_95, nu_eff, k ; reference thermique en J uniquement."""
         r1 = [0.20, 0.202, 0.198, 0.20]
         r2 = [0.205, 0.205]
         res = audit_q2_experimental_measurability(
@@ -2351,6 +2381,8 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         self.assertGreater(res.thermal_noise_floor_j, 0.0)
         expected_thermal = 1.380649e-23 * 293.15 * 1.0
         self.assertAlmostEqual(res.thermal_noise_floor_j, expected_thermal, places=25)
+        # Pas de comparaison J vs T : indicateur indetermine
+        self.assertIsNone(res.sensor_beats_thermal_floor)
 
     def test_40_q2_backward_compat_no_bandwidth(self) -> None:
         """Compatibilite : sans bandwidth_hz, thermal_noise_floor_j == 0.0."""
@@ -2361,6 +2393,7 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         )
         self.assertEqual(res.thermal_noise_floor_j, 0.0)
         self.assertGreater(res.expanded_uncertainty_95_m, 0.0)
+        self.assertIsNone(res.sensor_beats_thermal_floor)
 
     def test_41_version_family_markers_present(self) -> None:
         """Verrou : marqueurs de famille presents pour audit corpus."""
@@ -2368,11 +2401,43 @@ class TestHardeningAndV23Alignment(unittest.TestCase):
         self.assertIn("v2.3", _VERSION_FAMILY)
         self.assertIn("physically", _VERSION_PHYS)
 
-    def test_42_boltzmann_interpretation_of_latent_availability(self) -> None:
-        """Verrou : A(d) = baseline * exp(-d/scale) ~ Boltzmann/Arrhenius."""
+    def test_42_phenomenological_latent_availability(self) -> None:
+        """Verrou : A(d) = baseline * exp(-d/scale) — loi exponentielle phenomenologique."""
         self.assertAlmostEqual(latent_availability(0.0, 2.0, 1.0), 1.0)
         self.assertAlmostEqual(latent_availability(2.0, 2.0, 1.0), math.exp(-1.0), places=12)
         self.assertLess(latent_availability(3.0, 2.0), latent_availability(1.0, 2.0))
+        # Monotonie et bornes (pas d'assimilation Boltzmann/Arrhenius)
+        self.assertTrue(0.0 <= latent_availability(10.0, 2.0) <= 1.0)
+
+    def test_43_q2_verdict_non_etablie_not_absolute_refutation(self) -> None:
+        """Verdict Q2 : echec operationnel, pas impossibilite universelle."""
+        r1 = [0.20, 0.202, 0.198, 0.20]
+        r2 = [0.50, 0.50]  # erreur cross-session elevee
+        res = audit_q2_experimental_measurability(
+            r1, 1e-12, 1e-13, 1e-10, 0.01, r2
+        )
+        self.assertTrue(res.is_falsified)
+        self.assertEqual(res.verdict, "MESURABILITE_NON_ETABLIE")
+        self.assertNotIn("REFUTE_EXPERIMENTALEMENT", res.verdict)
+
+    def test_44_student_t_accepts_real_df(self) -> None:
+        """student_t_p_value accepte des df reels (Welch-Satterthwaite)."""
+        p_int = student_t_p_value(1.0, 5)
+        p_real = student_t_p_value(1.0, 5.3)
+        self.assertTrue(0.0 < p_real < 1.0)
+        self.assertNotAlmostEqual(p_int, p_real, places=6)
+        with self.assertRaises(ValueError):
+            student_t_p_value(1.0, 0.0)
+        with self.assertRaises(ValueError):
+            student_t_p_value(1.0, -1.0)
+
+    def test_45_q3_ontological_lock_preserved(self) -> None:
+        """Verrou ontologique Q3 : jamais de preuve de conscience."""
+        v_p = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+        rep = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+        res = audit_q3_behavioral_coupling(v_p, rep)
+        self.assertFalse(res.ontological_identity_proven)
+        self.assertTrue(res.is_behavioral_coupling_candidate)
 
 
 # ============================================================
