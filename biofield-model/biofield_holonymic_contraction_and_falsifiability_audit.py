@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -865,7 +866,12 @@ class EnergyBudget:
         object.__setattr__(self, "initial_j", require_nonnegative(self.initial_j, "initial_j"))
         object.__setattr__(self, "remaining_j", require_nonnegative(self.remaining_j, "remaining_j"))
         object.__setattr__(self, "dissipated_j", require_nonnegative(self.dissipated_j, "dissipated_j"))
-        require_not_bool(self.clamped, "clamped")
+        # FIX : `clamped` est LEGITIMEMENT un booleen (drapeau de statut).
+        # On exige donc qu'il SOIT un bool, au lieu de rejeter les bools.
+        if not isinstance(self.clamped, bool):
+            raise TypeError(
+                f"clamped doit etre un booleen (bool), recu {type(self.clamped).__name__}."
+            )
 
     @property
     def is_physically_valid(self) -> bool:
