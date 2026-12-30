@@ -9,7 +9,7 @@ TEMPORAL QUANTUM FOUNDATIONS
 
 Author          : Xioranne Lessard — Axiomes Base Labs
 Status          : Exploratory research, unpublished numerical formalisation
-Version         : 2.2.0 (hardened & analytically cross-checked build)
+Version         : 2.3.0 (hardened & analytically cross-checked build)
 Python          : >= 3.10
 Dependencies    : numpy >= 1.24
 
@@ -104,8 +104,8 @@ def configure_logging(verbose: bool = True) -> None:
             format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
-    else:
-        logger.setLevel(level)
+    # Always set our own level, so a second call can change verbosity.
+    logger.setLevel(level)
 
 
 # ---------------------------------------------------------------------------
@@ -1702,6 +1702,18 @@ class QuantumResultsDB:
                 conn.execute(
                     "ALTER TABLE runs ADD COLUMN status TEXT DEFAULT 'completed'"
                 )
+            # v2.3.0: columns for values that were computed but never stored
+            for table, column in (
+                ("megidish", "prob_phi"),
+                ("leggett_garg", "k3_analytique"),
+                ("quantum_switch", "p_minus_theorique"),
+            ):
+                existing = {
+                    row["name"]
+                    for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} REAL")
 
     def start_run(self, seed: Optional[int] = None, notes: str = "") -> int:
         with self._transaction() as conn:
@@ -1720,8 +1732,8 @@ class QuantumResultsDB:
                 """
                 INSERT INTO megidish (
                     run_id, xx_phi, yy_phi, zz_phi, fidelite_phi,
-                    chsh_conditionnel, chsh_sans_selection
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    chsh_conditionnel, chsh_sans_selection, prob_phi
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -1731,6 +1743,7 @@ class QuantumResultsDB:
                     data.get("fidelite_Phi+"),
                     data.get("CHSH_conditionnel_Phi+"),
                     data.get("CHSH_sans_selection"),
+                    data.get("prob_Phi+"),
                 ),
             )
 
@@ -1741,8 +1754,8 @@ class QuantumResultsDB:
                 INSERT INTO leggett_garg (
                     run_id, theta_rad, c12, c23, c13,
                     k3_quantique, k3_classique,
-                    p_plus_sans_t2, p_plus_avec_t2, nsit_ecart
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    p_plus_sans_t2, p_plus_avec_t2, nsit_ecart, k3_analytique
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -1755,6 +1768,7 @@ class QuantumResultsDB:
                     data.get("P_plus_t3_sans_mesure_t2"),
                     data.get("P_plus_t3_avec_mesure_t2"),
                     data.get("NSIT_ecart"),
+                    data.get("K3_analytique"),
                 ),
             )
 
@@ -1785,8 +1799,8 @@ class QuantumResultsDB:
                 INSERT INTO quantum_switch (
                     run_id, case_name,
                     p_minus_ordre_fixe, p_minus_melange,
-                    p_minus_switch, ecart_marginal
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    p_minus_switch, ecart_marginal, p_minus_theorique
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1796,6 +1810,7 @@ class QuantumResultsDB:
                         details.get("P_minus_melange_classique"),
                         details.get("P_minus_quantum_switch"),
                         details.get("ecart_marginal_cible"),
+                        details.get("P_minus_theorique_commutateur"),
                     )
                     for case_name, details in results.items()
                 ],
@@ -1837,9 +1852,11 @@ class QuantumResultsDB:
             )
 
     def fail_run(self, run_id: int, error_message: str) -> None:
+        """Mark a run as failed, appending the error to the existing notes."""
         with self._transaction() as conn:
             conn.execute(
-                "UPDATE runs SET status = 'failed', notes = ? WHERE run_id = ?",
+                "UPDATE runs SET status = 'failed', "
+                "notes = COALESCE(notes, '') || ' | ' || ? WHERE run_id = ?",
                 (error_message[:500], run_id),
             )
 
@@ -2001,7 +2018,7 @@ def run_full_audit(
 
         return report
 
-    except Exception as exc:
+    except BaseException as exc:  # includes Ctrl+C
         if db is not None and run_id is not None:
             db.fail_run(run_id, f"{type(exc).__name__}: {exc}")
         raise
@@ -2051,7 +2068,7 @@ def main(
         )
 
     print("=" * 72)
-    print("HOLO-RESOLUTION — TEMPORAL QUANTUM FOUNDATIONS (v2.2.0)")
+    print("HOLO-RESOLUTION — TEMPORAL QUANTUM FOUNDATIONS (v2.3.0)")
     print("=" * 72)
     print("Disclaimer: numerical exploration of mathematical models only.")
     print("No ontological claims about consciousness are implied.\n")
@@ -2080,9 +2097,17 @@ def main(
     return report
 
 
+def _angle(text: str) -> float:
+    """CLI argument type: a finite, non-negative angle in radians."""
+    value = float(text)
+    if not np.isfinite(value) or value < 0.0:
+        raise argparse.ArgumentTypeError("theta must be finite and non-negative")
+    return value
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Holo-Resolution — Temporal Quantum Foundations (v2.2.0)"
+        description="Holo-Resolution — Temporal Quantum Foundations (v2.3.0)"
     )
     verbosity = parser.add_mutually_exclusive_group()
     verbosity.add_argument(
@@ -2099,7 +2124,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--theta",
-        type=float,
+        type=_angle,
         default=np.pi / 3.0,
         help="Leggett-Garg precession angle in radians (default: pi/3)",
     )
@@ -2135,6 +2160,10 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 if __name__ == "__main__":
     args = _build_cli_parser().parse_args()
     if args.list_runs:
+        # Listing must not create an empty database as a side effect.
+        if not Path(args.db_path).exists():
+            print(f"No runs found in {args.db_path}.")
+            sys.exit(0)
         with QuantumResultsDB(args.db_path) as db:
             rows = db.list_runs(limit=20)
         if not rows:
