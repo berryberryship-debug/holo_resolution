@@ -70,6 +70,10 @@ import sys
 import time
 import logging
 import hashlib
+import sqlite3
+import json
+from pathlib import Path
+from datetime import datetime, timezone
 from dataclasses import dataclass, field, asdict
 from typing import (
     Callable,
@@ -1500,32 +1504,58 @@ class SimulationReport:
 def run_full_audit(
     include_scans: bool = True,
     verbose: bool = True,
+    db_path: str = "/home/workdir/artifacts/holo_resolution_results.db",
+    save_to_db: bool = True,
+    seed: Optional[int] = None,
+    notes: str = "",
 ) -> SimulationReport:
     """
-    Execute every simulation block and collect a comprehensive report.
+    Execute every simulation block, collect a comprehensive report,
+    and optionally persist everything into a SQLite database.
     """
     report = SimulationReport()
+    db = None
+    run_id = None
+
+    if save_to_db:
+        db = QuantumResultsDB(db_path)
+        run_id = db.start_run(seed=seed, notes=notes or "Full audit")
+        logger.info("Database run_id = %d  →  %s", run_id, db_path)
 
     with section("TRANSVERSAL TESTS"):
         report.transversal_tests = executer_tests_transversaux(verbose=verbose)
 
     with section("MEGIDISH 2013 — TEMPORAL ENTANGLEMENT"):
         report.megidish = simuler_megidish_2013(verbose=verbose)
+        if save_to_db and db is not None and run_id is not None:
+            db.save_megidish(run_id, report.megidish)
         if include_scans:
             report.extra_scans["megidish_bell_scan"] = scan_megidish_bell_outcomes()
 
     with section("LEGGETT-GARG 1985 — TEMPORAL CORRELATIONS"):
         report.leggett_garg = simuler_leggett_garg_1985(verbose=verbose)
+        if save_to_db and db is not None and run_id is not None:
+            db.save_leggett_garg(run_id, report.leggett_garg)
         if include_scans:
             report.extra_scans["leggett_garg_scan"] = scan_leggett_garg()
 
     with section("PSEUDO-DENSITY MATRICES 2015"):
         report.pdm = simuler_pseudo_densite_2015(verbose=verbose)
+        if save_to_db and db is not None and run_id is not None:
+            db.save_pdm(run_id, report.pdm)
         if include_scans:
             report.extra_scans["depolarising_pdm_scan"] = scan_depolarising_pdm()
 
     with section("QUANTUM SWITCH 2013 — INDEFINITE CAUSAL ORDER"):
         report.quantum_switch = simuler_quantum_switch(verbose=verbose)
+        if save_to_db and db is not None and run_id is not None:
+            db.save_quantum_switch(run_id, report.quantum_switch)
+
+    if save_to_db and db is not None and run_id is not None:
+        checksum = report.checksum()
+        db.finalize_run(run_id, checksum=checksum)
+        logger.info("Results saved to database (run_id=%d, checksum=%s…)", run_id, checksum[:12])
+        db.close()
 
     return report
 
@@ -1665,6 +1695,291 @@ def print_matrix(
     print("\n".join(rows))
 
 
+
+# ---------------------------------------------------------------------------
+# DATABASE LAYER (SQLite)
+# ---------------------------------------------------------------------------
+
+class QuantumResultsDB:
+    """
+    Couche de persistance SQLite pour les résultats des simulations
+    Holo-Resolution.
+
+    Tables :
+        runs          — métadonnées d'une exécution complète
+        megidish      — résultats Megidish 2013
+        leggett_garg  — résultats Leggett-Garg
+        pdm           — résultats Pseudo-Density Matrices
+        quantum_switch— résultats Quantum Switch
+        custom_metrics— métriques libres (clé/valeur)
+    """
+
+    def __init__(self, db_path: str | Path = "holo_resolution_results.db"):
+        self.db_path = Path(db_path)
+        self.conn: Optional[sqlite3.Connection] = None
+        self._ensure_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        if self.conn is None:
+            self.conn = sqlite3.connect(self.db_path)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+        return self.conn
+
+    def close(self):
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+
+    def __enter__(self):
+        self._connect()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+    def _ensure_schema(self):
+        conn = self._connect()
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS runs (
+            run_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp_utc   TEXT NOT NULL,
+            numpy_version   TEXT,
+            python_version  TEXT,
+            seed            INTEGER,
+            notes           TEXT,
+            checksum        TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS megidish (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id          INTEGER NOT NULL,
+            xx_phi          REAL,
+            yy_phi          REAL,
+            zz_phi          REAL,
+            fidelite_phi    REAL,
+            chsh_conditionnel REAL,
+            chsh_sans_selection REAL,
+            FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS leggett_garg (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id          INTEGER NOT NULL,
+            theta_rad       REAL,
+            c12             REAL,
+            c23             REAL,
+            c13             REAL,
+            k3_quantique    REAL,
+            k3_classique    REAL,
+            p_plus_sans_t2  REAL,
+            p_plus_avec_t2  REAL,
+            nsit_ecart      REAL,
+            FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS pdm (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id          INTEGER NOT NULL,
+            case_name       TEXT NOT NULL,
+            f_value         REAL,
+            eigenvalues_json TEXT,
+            FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS quantum_switch (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id          INTEGER NOT NULL,
+            case_name       TEXT NOT NULL,
+            p_minus_ordre_fixe REAL,
+            p_minus_melange REAL,
+            p_minus_switch  REAL,
+            ecart_marginal  REAL,
+            FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS custom_metrics (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id          INTEGER NOT NULL,
+            metric_name     TEXT NOT NULL,
+            metric_value    REAL,
+            meta_json       TEXT,
+            FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_megidish_run ON megidish(run_id);
+        CREATE INDEX IF NOT EXISTS idx_lg_run ON leggett_garg(run_id);
+        CREATE INDEX IF NOT EXISTS idx_pdm_run ON pdm(run_id);
+        CREATE INDEX IF NOT EXISTS idx_qs_run ON quantum_switch(run_id);
+        """)
+        conn.commit()
+
+    def start_run(self, seed: Optional[int] = None, notes: str = "") -> int:
+        conn = self._connect()
+        cur = conn.execute(
+            """
+            INSERT INTO runs (timestamp_utc, numpy_version, python_version, seed, notes)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                datetime.now(timezone.utc).isoformat(),
+                np.__version__,
+                sys.version.split()[0],
+                seed,
+                notes,
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+    def save_megidish(self, run_id: int, data: Dict[str, float]):
+        conn = self._connect()
+        conn.execute(
+            """
+            INSERT INTO megidish (
+                run_id, xx_phi, yy_phi, zz_phi, fidelite_phi,
+                chsh_conditionnel, chsh_sans_selection
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                data.get("XX_Phi+"),
+                data.get("YY_Phi+"),
+                data.get("ZZ_Phi+"),
+                data.get("fidelite_Phi+"),
+                data.get("CHSH_conditionnel_Phi+"),
+                data.get("CHSH_sans_selection"),
+            ),
+        )
+        conn.commit()
+
+    def save_leggett_garg(self, run_id: int, data: Dict[str, float]):
+        conn = self._connect()
+        conn.execute(
+            """
+            INSERT INTO leggett_garg (
+                run_id, theta_rad, c12, c23, c13,
+                k3_quantique, k3_classique,
+                p_plus_sans_t2, p_plus_avec_t2, nsit_ecart
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                data.get("theta_rad"),
+                data.get("C12"),
+                data.get("C23"),
+                data.get("C13"),
+                data.get("K3_quantique"),
+                data.get("K3_markov_classique"),
+                data.get("P_plus_t3_sans_mesure_t2"),
+                data.get("P_plus_t3_avec_mesure_t2"),
+                data.get("NSIT_ecart"),
+            ),
+        )
+        conn.commit()
+
+    def save_pdm(self, run_id: int, results: Dict[str, Dict[str, Any]]):
+        conn = self._connect()
+        for case_name, details in results.items():
+            conn.execute(
+                """
+                INSERT INTO pdm (run_id, case_name, f_value, eigenvalues_json)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    case_name,
+                    details.get("f"),
+                    json.dumps(details.get("valeurs_propres", [])),
+                ),
+            )
+        conn.commit()
+
+    def save_quantum_switch(self, run_id: int, results: Dict[str, Dict[str, float]]):
+        conn = self._connect()
+        for case_name, details in results.items():
+            conn.execute(
+                """
+                INSERT INTO quantum_switch (
+                    run_id, case_name,
+                    p_minus_ordre_fixe, p_minus_melange,
+                    p_minus_switch, ecart_marginal
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    case_name,
+                    details.get("P_minus_ordre_fixe"),
+                    details.get("P_minus_melange_classique"),
+                    details.get("P_minus_quantum_switch"),
+                    details.get("ecart_marginal_cible"),
+                ),
+            )
+        conn.commit()
+
+    def save_metric(self, run_id: int, name: str, value: float, meta: Optional[Dict] = None):
+        conn = self._connect()
+        conn.execute(
+            """
+            INSERT INTO custom_metrics (run_id, metric_name, metric_value, meta_json)
+            VALUES (?, ?, ?, ?)
+            """,
+            (run_id, name, value, json.dumps(meta or {})),
+        )
+        conn.commit()
+
+    def finalize_run(self, run_id: int, checksum: str = ""):
+        conn = self._connect()
+        conn.execute(
+            "UPDATE runs SET checksum = ? WHERE run_id = ?",
+            (checksum, run_id),
+        )
+        conn.commit()
+
+    def get_latest_run(self) -> Optional[Dict]:
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT * FROM runs ORDER BY run_id DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_run_summary(self, run_id: int) -> Dict[str, Any]:
+        conn = self._connect()
+        run = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if not run:
+            return {}
+        summary = dict(run)
+        summary["megidish"] = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM megidish WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        ]
+        summary["leggett_garg"] = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM leggett_garg WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        ]
+        summary["pdm"] = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM pdm WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        ]
+        summary["quantum_switch"] = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM quantum_switch WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        ]
+        return summary
+
+    def list_runs(self, limit: int = 20) -> List[Dict]:
+        conn = self._connect()
+        rows = conn.execute(
+            "SELECT run_id, timestamp_utc, seed, notes FROM runs ORDER BY run_id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # 9. MAIN ENTRY POINT
 # ---------------------------------------------------------------------------
@@ -1694,6 +2009,9 @@ def main(
     report = run_full_audit(
         include_scans=include_scans,
         verbose=verbose,
+        save_to_db=True,
+        seed=seed,
+        notes="CLI full audit",
     )
 
     print()
