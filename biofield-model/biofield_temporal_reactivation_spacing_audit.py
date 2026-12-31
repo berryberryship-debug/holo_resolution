@@ -1,15 +1,14 @@
-
 """
 BIOFIELD MODEL
-TEMPORAL REACTIVATION SPACING AUDIT — CONTROLLED FINAL GAP
+CONTROLLED TEMPORAL REACTIVATION SPACING AUDIT
 
-Trois calendriers :
+Comparaison de trois calendriers contrôlés :
 - régulier
 - concentré au début
 - irrégulier
 
-Contrôles communs :
-- 6 occurrences
+Contrôles :
+- 6 occurrences par scénario
 - début t=0
 - fin t=100
 - dernier intervalle = 20
@@ -55,23 +54,19 @@ DIRECT_ACTIVATIONS = {
 # ============================================================
 
 def validate_scenarios():
+
     for name, times in SCENARIOS.items():
 
-        assert len(times) == 6, (
-            f"{name}: six occurrences exigées."
-        )
-
+        assert len(times) == 6
         assert times[0] == 0
         assert times[-1] == 100
 
         assert all(
             times[i] < times[i + 1]
             for i in range(len(times) - 1)
-        ), f"{name}: calendrier non strictement croissant."
-
-        assert times[-1] - times[-2] == 20, (
-            f"{name}: dernier intervalle différent de 20."
         )
+
+        assert times[-1] - times[-2] == 20
 
     print("Contrôles des calendriers : OK")
     print("Nombre d'occurrences : 6 par scénario")
@@ -91,6 +86,7 @@ def build_engine():
     )
 
     for relation_id, half_life in RELATIONS:
+
         engine.add_relation(
             relation_id=relation_id,
             half_life=half_life,
@@ -99,6 +95,7 @@ def build_engine():
         )
 
     for source_id, target_id, weight in ASSOCIATIONS:
+
         engine.add_association(
             source_id=source_id,
             target_id=target_id,
@@ -116,10 +113,14 @@ def build_engine():
 def snapshot_index(record):
 
     return {
-        snapshot["relation_id"]: snapshot
-        for snapshot in record["snapshots"]
+        snapshot.relation_id: snapshot
+        for snapshot in record.snapshots
     }
 
+
+# ============================================================
+# 5. EXECUTION D'UN SCENARIO
+# ============================================================
 
 def run_scenario(name, times):
 
@@ -150,16 +151,16 @@ def run_scenario(name, times):
 
             print(
                 f"  {relation_id:28s} "
-                f"activation={snapshot['activation']:.6f} "
-                f"availability={snapshot['availability']:.6f} "
-                f"state={snapshot['state']}"
+                f"activation={snapshot.activation:.6f} "
+                f"availability={snapshot.availability:.6f} "
+                f"state={snapshot.state}"
             )
 
     return records
 
 
 # ============================================================
-# 5. COMPARAISON FINALE
+# 6. COMPARAISON FINALE
 # ============================================================
 
 def print_comparison(results):
@@ -186,18 +187,18 @@ def print_comparison(results):
 
             print(
                 f"  {scenario_name:20s} "
-                f"activation={snapshot['activation']:.6f} "
-                f"availability={snapshot['availability']:.6f} "
-                f"state={snapshot['state']}"
+                f"activation={snapshot.activation:.6f} "
+                f"availability={snapshot.availability:.6f} "
+                f"state={snapshot.state}"
             )
 
     print("\n" + "=" * 100)
-    print("FIN DE LA COMPARAISON")
+    print("FIN DE L'AUDIT COMPARATIF")
     print("=" * 100)
 
 
 # ============================================================
-# 6. EXECUTION
+# 7. EXECUTION GENERALE
 # ============================================================
 
 def main():
@@ -212,6 +213,7 @@ def main():
     results = {}
 
     for name, times in SCENARIOS.items():
+
         results[name] = run_scenario(name, times)
 
     print_comparison(results)
