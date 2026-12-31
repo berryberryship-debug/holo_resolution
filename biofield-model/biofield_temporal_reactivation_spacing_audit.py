@@ -1,23 +1,21 @@
+
 """
 BIOFIELD MODEL
-TEMPORAL REACTIVATION SPACING AUDIT
+TEMPORAL REACTIVATION SPACING AUDIT — CONTROLLED FINAL GAP
 
-Compare trois calendriers d'occurrences :
-- rapproché
-- espacé
+Trois calendriers :
+- régulier
+- concentré au début
 - irrégulier
 
-Le moteur biofield_temporal_relational_bridge.py
-est importé, jamais modifié.
+Contrôles communs :
+- 6 occurrences
+- début t=0
+- fin t=100
+- dernier intervalle = 20
 
-Audit synthétique : aucune interprétation biologique
-ou mesure de conscience n'est revendiquée.
+Le moteur relationnel original reste inchangé.
 """
-
-from dataclasses import fields, is_dataclass
-from enum import Enum
-from collections.abc import Mapping
-import json
 
 from biofield_temporal_relational_bridge import (
     TemporalRelationalBridge,
@@ -25,7 +23,7 @@ from biofield_temporal_relational_bridge import (
 
 
 # ============================================================
-# 1. CONFIGURATION COMMUNE
+# 1. CONFIGURATION
 # ============================================================
 
 RELATIONS = (
@@ -42,9 +40,9 @@ ASSOCIATIONS = (
 )
 
 SCENARIOS = {
-    "rapproche": (0, 1, 2, 3, 4, 100),
-    "espace": (0, 20, 40, 60, 80, 100),
-    "irregulier": (0, 2, 3, 40, 42, 100),
+    "regulier": (0, 20, 40, 60, 80, 100),
+    "concentre_debut": (0, 5, 10, 40, 80, 100),
+    "irregulier": (0, 5, 35, 60, 80, 100),
 }
 
 DIRECT_ACTIVATIONS = {
@@ -53,56 +51,40 @@ DIRECT_ACTIVATIONS = {
 
 
 # ============================================================
-# 2. CONVERSION DES OBJETS EN STRUCTURES AFFICHABLES
+# 2. VALIDATION DES CALENDRIERS
 # ============================================================
 
-def to_plain(value):
-    """Convertit récursivement les objets en structures JSON."""
+def validate_scenarios():
+    for name, times in SCENARIOS.items():
 
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
+        assert len(times) == 6, (
+            f"{name}: six occurrences exigées."
+        )
 
-    if isinstance(value, Enum):
-        return value.value
+        assert times[0] == 0
+        assert times[-1] == 100
 
-    if isinstance(value, Mapping):
-        return {
-            str(key): to_plain(item)
-            for key, item in value.items()
-        }
+        assert all(
+            times[i] < times[i + 1]
+            for i in range(len(times) - 1)
+        ), f"{name}: calendrier non strictement croissant."
 
-    if isinstance(value, (list, tuple, set)):
-        return [to_plain(item) for item in value]
+        assert times[-1] - times[-2] == 20, (
+            f"{name}: dernier intervalle différent de 20."
+        )
 
-    if is_dataclass(value):
-        return {
-            field.name: to_plain(getattr(value, field.name))
-            for field in fields(value)
-        }
-
-    if hasattr(value, "__dict__"):
-        return {
-            str(key): to_plain(item)
-            for key, item in vars(value).items()
-            if not str(key).startswith("_")
-        }
-
-    slots = getattr(type(value), "__slots__", ())
-    if slots:
-        return {
-            str(name): to_plain(getattr(value, name))
-            for name in slots
-            if isinstance(name, str) and hasattr(value, name)
-        }
-
-    return repr(value)
+    print("Contrôles des calendriers : OK")
+    print("Nombre d'occurrences : 6 par scénario")
+    print("Durée totale : 100")
+    print("Dernier intervalle : 20")
 
 
 # ============================================================
-# 3. CONSTRUCTION D'UN MOTEUR IDENTIQUE PAR SCENARIO
+# 3. CONSTRUCTION DU MOTEUR
 # ============================================================
 
 def build_engine():
+
     engine = TemporalRelationalBridge(
         activation_threshold=0.10,
         availability_floor=1e-6,
@@ -128,117 +110,114 @@ def build_engine():
 
 
 # ============================================================
-# 4. EXECUTION D'UN SCENARIO
+# 4. EXTRACTION DES MESURES
 # ============================================================
 
-def run_scenario(name, occurrence_times):
+def snapshot_index(record):
+
+    return {
+        snapshot["relation_id"]: snapshot
+        for snapshot in record["snapshots"]
+    }
+
+
+def run_scenario(name, times):
+
     engine = build_engine()
 
-    print("\n" + "=" * 76)
+    print("\n" + "=" * 72)
     print("SCENARIO :", name.upper())
-    print("=" * 76)
+    print("Calendrier :", list(times))
+    print("=" * 72)
 
     records = []
 
-    for index, occurrence_time in enumerate(occurrence_times, start=1):
+    for index, time in enumerate(times, start=1):
+
         record = engine.advance(
-            time=float(occurrence_time),
+            time=float(time),
             occurrence_id=f"{name}_{index}",
             direct_activations=DIRECT_ACTIVATIONS,
         )
 
-        records.append(to_plain(record))
+        records.append(record)
 
-        print(
-            f"\nOccurrence {index}/6 — "
-            f"t = {occurrence_time}"
-        )
+        snapshots = snapshot_index(record)
 
-        print(
-            json.dumps(
-                records[-1],
-                ensure_ascii=False,
-                indent=2,
+        print(f"\nt = {time}")
+
+        for relation_id, snapshot in snapshots.items():
+
+            print(
+                f"  {relation_id:28s} "
+                f"activation={snapshot['activation']:.6f} "
+                f"availability={snapshot['availability']:.6f} "
+                f"state={snapshot['state']}"
             )
-        )
 
-    audit = engine.audit()
-    audit_data = to_plain(audit)
-
-    print("\n--- BILAN DU SCENARIO ---")
-    print(
-        json.dumps(
-            audit_data,
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
-
-    return {
-        "name": name,
-        "times": list(occurrence_times),
-        "records": records,
-        "audit": audit_data,
-    }
+    return records
 
 
 # ============================================================
-# 5. COMPARAISON DES SCENARIOS
+# 5. COMPARAISON FINALE
+# ============================================================
+
+def print_comparison(results):
+
+    relation_ids = [
+        relation_id
+        for relation_id, _ in RELATIONS
+    ]
+
+    print("\n")
+    print("=" * 100)
+    print("COMPARAISON DES ETATS FINAUX — t = 100")
+    print("=" * 100)
+
+    for relation_id in relation_ids:
+
+        print("\nRELATION :", relation_id)
+
+        for scenario_name, records in results.items():
+
+            final_record = records[-1]
+            snapshots = snapshot_index(final_record)
+            snapshot = snapshots[relation_id]
+
+            print(
+                f"  {scenario_name:20s} "
+                f"activation={snapshot['activation']:.6f} "
+                f"availability={snapshot['availability']:.6f} "
+                f"state={snapshot['state']}"
+            )
+
+    print("\n" + "=" * 100)
+    print("FIN DE LA COMPARAISON")
+    print("=" * 100)
+
+
+# ============================================================
+# 6. EXECUTION
 # ============================================================
 
 def main():
-    print("=" * 76)
-    print("BIOFIELD MODEL — TEMPORAL REACTIVATION SPACING AUDIT")
-    print("=" * 76)
+
+    print("=" * 72)
+    print("BIOFIELD MODEL")
+    print("CONTROLLED TEMPORAL REACTIVATION SPACING AUDIT")
+    print("=" * 72)
+
+    validate_scenarios()
 
     results = {}
 
     for name, times in SCENARIOS.items():
-        if len(times) != 6:
-            raise ValueError(
-                f"{name}: le scénario doit contenir six occurrences."
-            )
-
-        if times[0] != 0 or times[-1] != 100:
-            raise ValueError(
-                f"{name}: début et fin doivent être 0 et 100."
-            )
-
-        if any(
-            times[index] >= times[index + 1]
-            for index in range(len(times) - 1)
-        ):
-            raise ValueError(
-                f"{name}: les occurrences doivent être strictement croissantes."
-            )
-
         results[name] = run_scenario(name, times)
 
-    print("\n" + "=" * 76)
-    print("COMPARAISON FINALE")
-    print("=" * 76)
+    print_comparison(results)
 
-    for name, result in results.items():
-        print(f"\n{name.upper()}")
-        print("Occurrences :", len(result["times"]))
-        print("Calendrier  :", result["times"])
-        print("Début       :", result["times"][0])
-        print("Fin         :", result["times"][-1])
-
-        final_record = result["records"][-1]
-
-        print("État final du moteur :")
-        print(
-            json.dumps(
-                final_record,
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-
-    print("\n" + "=" * 76)
-    print("FIN DE L'AUDIT COMPARATIF")
-    print("=" * 76)
+    print("\nAudit terminé.")
+    print("Le moteur relationnel original n'a pas été modifié.")
 
 
 if __name__ == "__main__":
