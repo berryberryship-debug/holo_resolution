@@ -419,11 +419,12 @@ def validate_density_matrix(rho, tol=TOL):
 
 def root_fidelity(rho, sigma):
     """
-    Fidélité racine d'Uhlmann.
+    Fidélité racine :
 
-    f(rho,sigma) = Tr sqrt(sqrt(rho) sigma sqrt(rho))
+        f(rho,sigma) =
+        Tr sqrt(sqrt(rho) sigma sqrt(rho))
 
-    Stabilisation numérique près des bornes 0 et 1.
+    Convention non élevée au carré.
     """
     if not validate_density_matrix(rho):
         raise ValueError("rho n'est pas une matrice de densité valide.")
@@ -433,9 +434,13 @@ def root_fidelity(rho, sigma):
 
     sqrt_rho = matrix_sqrt_psd(rho)
 
-    middle = hermitian_part(
-        sqrt_rho @ sigma @ sqrt_rho
+    middle = (
+        sqrt_rho
+        @ sigma
+        @ sqrt_rho
     )
+
+    middle = hermitian_part(middle)
 
     eigenvalues = np.linalg.eigvalsh(middle)
 
@@ -444,18 +449,9 @@ def root_fidelity(rho, sigma):
 
     eigenvalues = np.clip(eigenvalues, 0.0, None)
 
-    fidelity_root = float(np.sum(np.sqrt(eigenvalues)))
-    fidelity_root = float(np.clip(fidelity_root, 0.0, 1.0))
+    fidelity_root = np.sum(np.sqrt(eigenvalues))
 
-    # Une fidélité à moins de TOL de 1 représente
-    # numériquement l'identité des états.
-    if 1.0 - fidelity_root <= TOL:
-        return 1.0
-
-    if fidelity_root <= TOL:
-        return 0.0
-
-    return fidelity_root
+    return float(np.clip(fidelity_root, 0.0, 1.0))
 
 
 def uhlmann_fidelity(rho, sigma):
@@ -485,6 +481,10 @@ def bures_distance(rho, sigma):
         0 <= d_B <= sqrt(2)
     """
     f = root_fidelity(rho, sigma)
+
+    # Etats numériquement identiques
+    if np.allclose(rho, sigma, rtol=0.0, atol=1e-14):
+        return 0.0
 
     return float(np.sqrt(max(0.0, 2.0 * (1.0 - f))))
 
