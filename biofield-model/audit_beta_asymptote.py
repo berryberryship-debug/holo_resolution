@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -5,19 +6,20 @@
 AXIOMS BASE LABS — BIOFIELD MODEL
 
 AUDIT ASYMPTOTIQUE BETA-OMEGA
-Convergence dynamique de la trajectoire b.
+Trajectoire b — Bures / BKM / Spohn
 
-Compare :
-    tau_observe = Spohn(rho) / g_B(rho_dot, rho_dot)
+Compare le rapport dynamique :
 
-avec les valeurs spectrales de référence obtenues dans
-audit_beta_omega.py.
+    tau_observe = sigma_Spohn / g_B(rho_dot, rho_dot)
 
-Les temps sont exprimés en temps réduit :
+aux références spectrales issues de audit_beta_omega.py.
+
+Le temps réduit est :
+
     s = lambda_b * t
 
-Ce script est un audit numérique. Il ne constitue pas
-une démonstration analytique de convergence.
+Les références spectrales sont reprises du balayage précédent.
+Elles ne sont pas recalculées dans cet audit.
 """
 
 from __future__ import annotations
@@ -33,7 +35,8 @@ import bures_geometry as bg
 # PARAMETRES
 # ============================================================
 
-GAMMA = 1.0
+# ThermalModel attend deux taux locaux, un par qubit.
+GAMMA = (1.0, 1.0)
 OMEGA = (1.0, 1.0)
 
 BETA_OMEGA_VALUES = (
@@ -54,8 +57,7 @@ REDUCED_TIMES = (
     10.0,
 )
 
-# Valeurs spectrales de référence de audit_beta_omega.py.
-# Elles ne sont pas recalculées à partir de tau_observe.
+# Références spectrales du précédent audit_beta_omega.py.
 TAU_B_SPECTRAL = {
     0.25: 0.5041302830462108,
     0.50: 1.0234573258224797,
@@ -65,126 +67,124 @@ TAU_B_SPECTRAL = {
     3.00: 3.8858331007414977,
 }
 
-EVOLUTION_POINTS = 401
+# Seuil diagnostique, et non preuve de convergence.
+RELATIVE_ERROR_TARGET = 1.0e-6
+
 METRIC_EPSILON = 1.0e-28
+NUMERICAL_TOLERANCE = 1.0e-10
 
 
 # ============================================================
-# OUTILS NUMERIQUES
+# VALIDATION DES PARAMETRES
 # ============================================================
+
+def validate_parameters():
+    if len(GAMMA) != 2 or len(OMEGA) != 2:
+        raise ValueError(
+            "GAMMA et OMEGA doivent contenir deux valeurs."
+        )
+
+    values = (*GAMMA, *OMEGA)
+
+    if not all(
+        np.isfinite(v) and v > 0.0
+        for v in values
+    ):
+        raise ValueError(
+            "Les taux gamma et fréquences omega doivent "
+            "être finis et strictement positifs."
+        )
+
+    if not np.isclose(GAMMA[0], GAMMA[1]):
+        raise ValueError(
+            "Cet audit suppose deux taux gamma identiques."
+        )
+
+    if not np.isclose(OMEGA[0], OMEGA[1]):
+        raise ValueError(
+            "Cet audit suppose deux fréquences omega identiques."
+        )
+
 
 def real_scalar(value, name):
-    """Convertit une valeur scalaire en réel et contrôle sa partie imaginaire."""
-
     z = complex(np.asarray(value).item())
 
-    if abs(z.imag) > 1.0e-9:
+    if abs(z.imag) > NUMERICAL_TOLERANCE:
         raise ValueError(
-            f"{name} possède une partie imaginaire non négligeable : {z}"
+            f"{name} possède une partie imaginaire : {z}"
         )
 
     result = float(z.real)
 
     if not math.isfinite(result):
-        raise ValueError(f"{name} n'est pas fini : {result}")
+        raise ArithmeticError(
+            f"{name} n'est pas fini : {result}"
+        )
 
     return result
 
 
-def extract_last_density(result):
+# ============================================================
+# CONSTRUCTION DU MODELE
+# ============================================================
+
+def build_model(x):
     """
-    Extrait la dernière matrice de densité d'un résultat d'évolution.
+    x = beta * omega.
 
-    Accepte une matrice 4x4, un tableau (n,4,4), ou une structure
-    contenant les états dans une liste, un tuple ou un dictionnaire.
+    Les deux fréquences étant identiques, beta = x / omega.
     """
 
-    if isinstance(result, dict):
-        for key in ("states", "rho", "trajectory", "densities"):
-            if key in result:
-                return extract_last_density(result[key])
+    beta = x / OMEGA[0]
 
-    try:
-        array = np.asarray(result)
-
-        if array.dtype != object:
-            if array.shape == (4, 4):
-                return np.asarray(array, dtype=complex)
-
-            if array.ndim >= 3 and array.shape[-2:] == (4, 4):
-                return np.asarray(array[-1], dtype=complex)
-
-    except (TypeError, ValueError):
-        pass
-
-    if isinstance(result, (tuple, list)):
-        for item in reversed(result):
-            try:
-                return extract_last_density(item)
-            except (TypeError, ValueError):
-                continue
-
-    raise ValueError(
-        "Impossible d'extraire la matrice de densité finale "
-        "du résultat de evolve()."
+    model = tl.ThermalModel(
+        gamma=GAMMA,
+        omega=OMEGA,
+        beta=beta,
     )
 
+    return model
 
-def initial_state_b(model):
-    """Construit l'état initial b à partir de l'API disponible."""
 
-    if hasattr(model, "initial_state"):
-        return np.asarray(
-            model.initial_state("b"),
-            dtype=complex,
-        )
+def spectral_rate_b(x):
+    """
+    Taux spectral de référence pour la trajectoire b :
 
-    if hasattr(tl, "initial_state"):
-        try:
-            return np.asarray(
-                tl.initial_state(model, "b"),
-                dtype=complex,
-            )
-        except TypeError:
-            return np.asarray(
-                tl.initial_state("b"),
-                dtype=complex,
-            )
+        lambda_b = gamma * coth(x/2)
+    """
 
-    raise AttributeError(
-        "Aucune fonction initial_state compatible n'a été trouvée."
-    )
+    gamma_reference = GAMMA[0]
+
+    return gamma_reference / math.tanh(x / 2.0)
 
 
 # ============================================================
-# CALCUL D'UNE MESURE DYNAMIQUE
+# MESURE DYNAMIQUE
 # ============================================================
 
 def observe_tau(model, rho0, physical_time):
     """
-    Calcule tau_observe = sigma / g_B(rho_dot, rho_dot).
+    Calcule :
 
-    L'évolution va de t=0 au temps physique demandé.
+        tau_observe = sigma_Spohn / g_B(rho_dot, rho_dot)
+
+    L'état est calculé directement au temps physique demandé.
     """
-
-    times = np.linspace(
-        0.0,
-        physical_time,
-        EVOLUTION_POINTS,
-    )
 
     evolved = tl.evolve(
         model,
         rho0,
-        times,
+        [physical_time],
     )
 
-    rho = extract_last_density(evolved)
+    if evolved.shape != (1, 4, 4):
+        raise ValueError(
+            f"Forme inattendue du résultat evolve : {evolved.shape}"
+        )
 
-    rho_dot = np.asarray(
-        model.apply(rho),
-        dtype=complex,
-    )
+    rho = evolved[0]
+
+    rho_dot = model.apply(rho)
 
     sigma = real_scalar(
         tl.entropy_production(model, rho),
@@ -197,31 +197,31 @@ def observe_tau(model, rho0, physical_time):
             rho_dot,
             rho_dot,
         ),
-        "Composante métrique de Bures",
+        "Métrique de Bures",
     )
+
+    if sigma < -NUMERICAL_TOLERANCE:
+        raise ArithmeticError(
+            f"Production de Spohn négative : {sigma:.12e}"
+        )
 
     if metric <= METRIC_EPSILON:
         raise ArithmeticError(
-            f"Métrique de Bures trop petite : {metric:.6e}"
-        )
-
-    if sigma < -1.0e-10:
-        raise ArithmeticError(
-            f"Production de Spohn négative : {sigma:.6e}"
+            f"Métrique de Bures trop petite : {metric:.12e}"
         )
 
     tau_observed = sigma / metric
 
     if not math.isfinite(tau_observed):
         raise ArithmeticError(
-            f"Rapport dynamique non fini : {tau_observed}"
+            "Le rapport Spohn/Bures n'est pas fini."
         )
 
     return tau_observed, sigma, metric
 
 
 # ============================================================
-# AUDIT D'UNE TEMPERATURE
+# AUDIT POUR UNE TEMPERATURE
 # ============================================================
 
 def audit_temperature(x):
@@ -230,26 +230,18 @@ def audit_temperature(x):
     print(f"BETA OMEGA = {x:.4f}")
     print("=" * 78)
 
-    model = tl.ThermalModel(
-        gamma=GAMMA,
-        omega=OMEGA,
-        beta=x,
-    )
+    model = build_model(x)
 
-    # Gamma = gamma * coth(beta*omega/2).
-    gamma_total = GAMMA / math.tanh(x / 2.0)
-
-    # Pour la trajectoire b, le mode dominant identifié
-    # dans le balayage spectral possède lambda_b = Gamma.
-    lambda_b = gamma_total
-
+    lambda_b = spectral_rate_b(x)
     tau_spectral = TAU_B_SPECTRAL[x]
 
-    rho0 = initial_state_b(model)
+    # Définition exacte du mode initial b dans thermal_lindblad.py.
+    rho0 = tl.initial_state("b")
 
-    print(f"Gamma local       : {gamma_total:.12f}")
+    print(f"Gamma local       : {lambda_b:.12f}")
     print(f"Taux spectral b   : {lambda_b:.12f}")
     print(f"Tau spectral b    : {tau_spectral:.12f}")
+
     print()
     print(
         f"{'s réduit':>10} | "
@@ -275,17 +267,18 @@ def audit_temperature(x):
         absolute_error = abs(error)
         relative_error = absolute_error / abs(tau_spectral)
 
-        results.append(
-            {
-                "s": s,
-                "tau_observed": tau_observed,
-                "error": error,
-                "absolute_error": absolute_error,
-                "relative_error": relative_error,
-                "sigma": sigma,
-                "metric": metric,
-            }
-        )
+        record = {
+            "s": s,
+            "time": physical_time,
+            "tau_observed": tau_observed,
+            "error": error,
+            "absolute_error": absolute_error,
+            "relative_error": relative_error,
+            "sigma": sigma,
+            "metric": metric,
+        }
+
+        results.append(record)
 
         print(
             f"{s:10.2f} | "
@@ -295,24 +288,43 @@ def audit_temperature(x):
             f"{relative_error:14.6e}"
         )
 
-    error_initial = results[0]["absolute_error"]
-    error_final = results[-1]["absolute_error"]
+    # --------------------------------------------------------
+    # ANALYSE DE CONVERGENCE
+    # --------------------------------------------------------
+
+    errors = [
+        item["absolute_error"]
+        for item in results
+    ]
+
+    relative_errors = [
+        item["relative_error"]
+        for item in results
+    ]
+
+    monotonic = all(
+        errors[i + 1] <= errors[i]
+        for i in range(len(errors) - 1)
+    )
+
+    initial_error = errors[0]
+    final_error = errors[-1]
+    final_relative_error = relative_errors[-1]
 
     print()
     print("--- CONTROLE DE CONVERGENCE ---")
-    print(f"Écart à s=5  : {error_initial:.10e}")
-    print(f"Écart à s=10 : {error_final:.10e}")
-
-    if error_final < error_initial:
-        print("Tendance : amélioration entre s=5 et s=10.")
-    elif error_final > error_initial:
-        print("Tendance : écart accru entre s=5 et s=10.")
-    else:
-        print("Tendance : écart inchangé.")
+    print(f"Écart absolu à s=5  : {initial_error:.10e}")
+    print(f"Écart absolu à s=10 : {final_error:.10e}")
+    print(f"Écart relatif à s=10: {final_relative_error:.10e}")
 
     print(
-        "Réduction de l'écart : "
-        f"{error_initial - error_final:.10e}"
+        "Décroissance monotone des écarts : "
+        f"{'OUI' if monotonic else 'NON'}"
+    )
+
+    print(
+        "Seuil relatif 1e-6 atteint : "
+        f"{'OUI' if final_relative_error <= RELATIVE_ERROR_TARGET else 'NON'}"
     )
 
     return results
@@ -323,6 +335,8 @@ def audit_temperature(x):
 # ============================================================
 
 def main():
+    validate_parameters()
+
     print("=" * 78)
     print("AUDIT ASYMPTOTIQUE BETA-OMEGA")
     print("TRAJECTOIRE b — BURES / BKM / SPOHN")
@@ -339,15 +353,15 @@ def main():
 
     print()
     print("=" * 78)
-    print("SYNTHESE DE LA CONVERGENCE")
+    print("SYNTHESE ASYMPTOTIQUE")
     print("=" * 78)
 
     print(
         f"{'beta*omega':>12} | "
         f"{'tau spectral':>14} | "
         f"{'tau à s=10':>14} | "
-        f"{'écart final':>14} | "
-        f"{'réduction':>12}"
+        f"{'écart relatif':>14} | "
+        f"{'monotone':>10}"
     )
 
     print("-" * 82)
@@ -357,54 +371,44 @@ def main():
 
         tau_spectral = TAU_B_SPECTRAL[x]
         tau_final = results[-1]["tau_observed"]
+        relative_error = results[-1]["relative_error"]
 
-        error_initial = results[0]["absolute_error"]
-        error_final = results[-1]["absolute_error"]
+        errors = [
+            item["absolute_error"]
+            for item in results
+        ]
 
-        if error_initial > 0.0:
-            reduction = 1.0 - error_final / error_initial
-        else:
-            reduction = 0.0
+        monotonic = all(
+            errors[i + 1] <= errors[i]
+            for i in range(len(errors) - 1)
+        )
 
         print(
             f"{x:12.4f} | "
             f"{tau_spectral:14.8f} | "
             f"{tau_final:14.8f} | "
-            f"{error_final:14.6e} | "
-            f"{reduction:11.3%}"
-        )
-
-    improved_cases = sum(
-        all_results[x][0]["absolute_error"]
-        > all_results[x][-1]["absolute_error"]
-        for x in BETA_OMEGA_VALUES
-    )
-
-    print()
-    print("=" * 78)
-    print("BILAN")
-    print("=" * 78)
-    print(
-        f"Cas présentant une réduction de l'écart : "
-        f"{improved_cases}/{len(BETA_OMEGA_VALUES)}"
-    )
-
-    if improved_cases == len(BETA_OMEGA_VALUES):
-        print(
-            "Une tendance à la convergence est observée "
-            "pour les six températures."
-        )
-    else:
-        print(
-            "La convergence n'est pas uniformément observée. "
-            "Examiner les trajectoires individuellement."
+            f"{relative_error:14.6e} | "
+            f"{'OUI' if monotonic else 'NON':>10}"
         )
 
     print()
+    print("=" * 78)
+    print("LIMITES DE L'AUDIT")
+    print("=" * 78)
     print(
-        "ATTENTION : une diminution de l'écart entre s=5 et s=10 "
-        "est un indice numérique, pas une preuve de convergence "
-        "asymptotique."
+        "1. Cet audit porte uniquement sur la trajectoire b."
+    )
+    print(
+        "2. Les tau spectraux sont des références reprises "
+        "du balayage précédent."
+    )
+    print(
+        "3. Une diminution de l'écart ne démontre pas à elle "
+        "seule une convergence asymptotique."
+    )
+    print(
+        "4. La composition en écarts logarithmiques doit être "
+        "vérifiée séparément dans le moteur BKM."
     )
 
 
