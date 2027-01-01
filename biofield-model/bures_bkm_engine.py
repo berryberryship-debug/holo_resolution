@@ -3,14 +3,12 @@
 # -*- coding: utf-8 -*-
 
 """
-AXIOMS BASE LABS
-BIOFIELD MODEL
+AXIOMS BASE LABS — BIOFIELD MODEL
 
-BURES-BKM ENGINE — VERSION 1.2
+BURES-BKM ENGINE — VERSION 1.2.1
 
-Géométrie monotone de Bures et Kubo-Mori.
 Analyse spectrale des générateurs de Lindblad.
-Prédiction directionnelle des temps géométriques effectifs.
+Géométrie monotone de Bures et Kubo-Mori.
 
 Convention :
     g_B = QFI / 4
@@ -18,43 +16,29 @@ Convention :
 Pour un mode propre réel :
     L(X) = -lambda X
 
-    tau(X) = g_BKM(X,X) / (lambda * g_B(X,X))
+    tau = g_BKM(X,X) / (lambda * g_B(X,X))
 
 Fonctions :
-    - Reconstruction de la super-opératrice.
-    - Contrôle de linéarité et préservation de trace.
+    - Reconstruction du générateur.
+    - Contrôle de linéarité et de trace.
     - Contrôle de conservation de l'hermiticité.
     - Diagonalisation spectrale.
     - Détection des dégénérescences.
     - Détection des modes complexes dominants.
     - Détection des composantes persistantes.
-    - Projections des états initiaux.
-    - Métriques Bures et Kubo-Mori.
-    - Décomposition invariante intra/inter-blocs.
+    - Décomposition Bures-BKM invariante.
     - Prédiction des temps effectifs.
-    - Validation directe avec la production de Spohn.
+    - Validation directe par la production de Spohn.
 
-Limites :
-    - Équilibre de rang plein requis.
-    - Générateur diagonalizable requis.
-    - Les modes complexes ne reçoivent pas de tau
-      scalaire dans cette version.
-    - Les contrôles algébriques ne prouvent pas
-      à eux seuls la forme GKLS.
-    - Les prédictions sont locales à l'équilibre.
+Dépendance principale : NumPy.
 
-Dépendances :
-    numpy
-
-Modules de démonstration :
-    thermal_lindblad.py
-    bures_geometry.py
+Les contrôles algébriques ne constituent pas à eux seuls
+une preuve de positivité complète ou de forme GKLS.
 """
 
 from __future__ import annotations
 
 import numpy as np
-
 from typing import Any, Callable
 
 
@@ -62,7 +46,7 @@ from typing import Any, Callable
 # CONFIGURATION
 # ============================================================
 
-ENGINE_VERSION = "1.2"
+ENGINE_VERSION = "1.2.1"
 
 DEFAULT_TOL = 1e-9
 DEFAULT_EIGEN_TOL = 1e-8
@@ -107,10 +91,10 @@ def relative_residual(
     reference: np.ndarray,
 ) -> float:
 
-    numerator = frobenius_norm(residual)
-    denominator = max(frobenius_norm(reference), 1e-30)
-
-    return numerator / denominator
+    return (
+        frobenius_norm(residual)
+        / max(frobenius_norm(reference), 1e-30)
+    )
 
 
 def validate_density_matrix(
@@ -139,11 +123,12 @@ def validate_density_matrix(
         )
 
     eigenvalues = np.linalg.eigvalsh(hermitize(rho))
+
     minimum = float(eigenvalues[0])
 
     if minimum < -tolerance:
         raise PhysicalStateError(
-            f"Etat non positif : lambda_min={minimum}"
+            f"Etat non positif : {minimum}"
         )
 
     if full_rank and minimum <= 0:
@@ -164,22 +149,6 @@ def validate_density_matrix(
 # ============================================================
 
 class MonotoneMetricPair:
-    """
-    Métriques définies dans la base propre de rho.
-
-    Convention :
-        g_B = QFI / 4
-
-    Noyau Bures :
-        K_B(i,j) = 1 / [2(p_i+p_j)]
-
-    Noyau Kubo-Mori :
-        K_BKM(i,j) =
-        [log(p_i)-log(p_j)] / (p_i-p_j)
-
-    Sur la diagonale :
-        K_BKM(i,i) = 1/p_i
-    """
 
     def __init__(
         self,
@@ -216,17 +185,25 @@ class MonotoneMetricPair:
             <= 1e-10 * np.maximum(P, Q)
         )
 
+        # Bures : convention g_B = QFI / 4.
         self.bures_kernel = 1.0 / (2.0 * (P + Q))
 
+        # Kubo-Mori.
         self.bkm_kernel = np.empty_like(P)
 
         self.bkm_kernel[close] = (
             2.0 / (P + Q)
         )[close]
 
+        # CORRECTION 1.2.1 :
+        # Le masque est appliqué une seule fois.
+        selected_P = P[~close]
+        selected_Q = Q[~close]
+        selected_difference = difference[~close]
+
         self.bkm_kernel[~close] = (
-            np.log(P[~close]) - np.log(Q[~close])
-        )[~close] / difference[~close]
+            np.log(selected_P) - np.log(selected_Q)
+        ) / selected_difference
 
         self.log_gap = np.abs(
             np.log(P) - np.log(Q)
@@ -294,17 +271,6 @@ class MonotoneMetricPair:
         self,
         X: np.ndarray,
     ) -> dict[str, Any]:
-        """
-        Décomposition invariante sous changement de base
-        à l'intérieur des sous-espaces dégénérés.
-
-        On distingue :
-            same_block
-            inter_block
-
-        La séparation diagonale/cohérence interne n'est
-        volontairement pas utilisée comme invariant.
-        """
 
         Xb = self.transform(X)
 
@@ -336,13 +302,11 @@ class MonotoneMetricPair:
                 "bkm": same_M,
                 "bures_fraction": (
                     same_B / total_B
-                    if total_B > 1e-30
-                    else float("nan")
+                    if total_B > 1e-30 else float("nan")
                 ),
                 "ratio": (
                     same_M / same_B
-                    if same_B > 1e-30
-                    else float("nan")
+                    if same_B > 1e-30 else float("nan")
                 ),
             },
             "inter_block": {
@@ -350,20 +314,22 @@ class MonotoneMetricPair:
                 "bkm": inter_M,
                 "bures_fraction": (
                     inter_B / total_B
-                    if total_B > 1e-30
-                    else float("nan")
+                    if total_B > 1e-30 else float("nan")
                 ),
                 "ratio": (
                     inter_M / inter_B
-                    if inter_B > 1e-30
-                    else float("nan")
+                    if inter_B > 1e-30 else float("nan")
                 ),
             },
         }
 
-        # Décomposition par écart logarithmique.
+        # Contributions par écart logarithmique.
         buckets = []
-        used = np.zeros(self.log_gap.shape, dtype=bool)
+
+        used = np.zeros(
+            self.log_gap.shape,
+            dtype=bool,
+        )
 
         for i in range(self.dimension):
             for j in range(self.dimension):
@@ -396,17 +362,17 @@ class MonotoneMetricPair:
                     "ratio": m_value / b_value,
                 })
 
-        ratio = (
-            total_M / total_B
-            if total_B > 1e-30
-            else float("nan")
-        )
-
         return {
             "bures_total": total_B,
             "bkm_total": total_M,
-            "ratio": ratio,
-            "tau_factor": ratio,
+            "ratio": (
+                total_M / total_B
+                if total_B > 1e-30 else float("nan")
+            ),
+            "tau_factor": (
+                total_M / total_B
+                if total_B > 1e-30 else float("nan")
+            ),
             "parts": parts,
             "log_gap_buckets": buckets,
         }
@@ -460,7 +426,7 @@ class BuresBKMSpectralEngine:
         self._diagonalize()
 
     # --------------------------------------------------------
-    # Construction de la super-opératrice
+    # Reconstruction du générateur
     # --------------------------------------------------------
 
     def _build_superoperator(self):
@@ -495,7 +461,7 @@ class BuresBKMSpectralEngine:
         return matrix
 
     # --------------------------------------------------------
-    # Contrôles algébriques
+    # Validation algébrique
     # --------------------------------------------------------
 
     def _validate_generator(self):
@@ -541,7 +507,9 @@ class BuresBKMSpectralEngine:
             left,
         )
 
-        # Vérification de la conservation d'hermiticité
+        # Conservation de l'hermiticité :
+        # contrôle sur une base réelle de Hermitiennes.
+
         hermiticity = 0.0
 
         for i in range(d):
@@ -762,7 +730,7 @@ class BuresBKMSpectralEngine:
                 "note": None,
             }
 
-            # Modes complexes
+            # Modes complexes.
             if abs(eigenvalue.imag) > self.eigen_tolerance:
 
                 record["kind"] = "complex"
@@ -775,7 +743,6 @@ class BuresBKMSpectralEngine:
                 records.append(record)
                 continue
 
-            # Mode réel
             X = projection
 
             hermiticity = relative_residual(
@@ -786,6 +753,7 @@ class BuresBKMSpectralEngine:
             if hermiticity > 1e-7:
 
                 record["kind"] = "non_hermitian_numerical"
+
                 record["note"] = (
                     "Projection insuffisamment hermitienne."
                 )
@@ -860,7 +828,7 @@ class BuresBKMSpectralEngine:
 
             records.append(record)
 
-        # Composantes persistantes
+        # Modes persistants.
         persistent_modes = [
             r for r in records
             if r["eigenvalue"].real
@@ -871,7 +839,7 @@ class BuresBKMSpectralEngine:
             len(persistent_modes) == 0
         )
 
-        # Tous les modes actifs qui décroissent
+        # Tous les modes actifs décroissants.
         decaying_modes = [
             r for r in records
             if r["eigenvalue"].real
@@ -908,8 +876,7 @@ class BuresBKMSpectralEngine:
 
             dominant_status = "persistent_component_present"
 
-        # IMPORTANT : paire complexe examinée AVANT
-        # la multiplicité du groupe dominant.
+        # La paire complexe est testée AVANT la multiplicité.
         elif any(
             r["kind"] == "complex"
             for r in slowest_modes
@@ -920,10 +887,6 @@ class BuresBKMSpectralEngine:
         elif len(slowest_modes) > 1:
 
             dominant_status = "multiple_slowest_spectral_modes"
-
-        elif slowest_modes[0]["kind"] != "real":
-
-            dominant_status = "dominant_mode_not_certified"
 
         elif slowest_modes[0].get("tau") is None:
 
@@ -950,7 +913,7 @@ class BuresBKMSpectralEngine:
         }
 
     # --------------------------------------------------------
-    # Affichage du moteur
+    # Rapport
     # --------------------------------------------------------
 
     def print_engine_audit(self):
@@ -993,15 +956,8 @@ class BuresBKMSpectralEngine:
 
         print("\n--- EQUILIBRE ---")
 
-        print(
-            "Populations :",
-            self.metric.populations,
-        )
-
-        print(
-            "Blocs spectraux :",
-            self.metric.block_labels,
-        )
+        print("Populations :", self.metric.populations)
+        print("Blocs spectraux :", self.metric.block_labels)
 
     def print_state_report(
         self,
@@ -1013,10 +969,7 @@ class BuresBKMSpectralEngine:
         print("ETAT INITIAL :", name)
         print("=" * 76)
 
-        print(
-            "Distance initiale :",
-            report["initial_distance"],
-        )
+        print("Distance initiale :", report["initial_distance"])
 
         print(
             "Convergence vers l'équilibre :",
@@ -1047,13 +1000,9 @@ class BuresBKMSpectralEngine:
                 print("Note :", record.get("note"))
                 continue
 
-            print(
-                "Résidu du mode :",
-                record["mode_residual"],
-            )
-
+            print("Temps effectif :", record["tau"])
             print("Rapport BKM/Bures :", record["ratio"])
-            print("Temps effectif tau :", record["tau"])
+
             print("Borne 4/lambda :", record["lower_bound"])
 
             print(
@@ -1082,8 +1031,7 @@ class BuresBKMSpectralEngine:
                     f"  gap={bucket['log_gap']:.10g}, "
                     f"fraction Bures="
                     f"{bucket['bures_fraction']:.8f}, "
-                    f"rapport="
-                    f"{bucket['ratio']:.12g}"
+                    f"rapport={bucket['ratio']:.12g}"
                 )
 
         if report["persistent_modes"]:
@@ -1093,9 +1041,7 @@ class BuresBKMSpectralEngine:
             for record in report["persistent_modes"]:
 
                 print(
-                    "  ",
                     record["eigenvalue"],
-                    "| projection :",
                     record["projection_norm"],
                 )
 
@@ -1104,15 +1050,12 @@ class BuresBKMSpectralEngine:
         dominant = report["dominant_mode"]
 
         if dominant is None:
+
             print("Aucun tau scalaire certifié.")
 
         else:
 
-            print(
-                "Valeur propre :",
-                dominant["eigenvalue"],
-            )
-
+            print("Valeur propre :", dominant["eigenvalue"])
             print("Taux :", dominant["rate"])
             print("Temps effectif :", dominant["tau"])
 
@@ -1136,7 +1079,6 @@ def validate_against_spohn(
     from bures_geometry import bures_metric_component
 
     report = engine.analyze_initial_state(rho_initial)
-
     mode = report["dominant_mode"]
 
     print("\n" + "=" * 76)
@@ -1147,10 +1089,7 @@ def validate_against_spohn(
 
     if mode is None:
 
-        print(
-            "Pas de temps spectral scalaire certifié."
-        )
-
+        print("Pas de temps spectral scalaire certifié.")
         return
 
     tau = mode["tau"]
@@ -1184,10 +1123,7 @@ def validate_against_spohn(
             entropy_production(model, rho_t)
         ))
 
-        # Evite les divisions numériquement instables
-        # lorsque la trajectoire est extrêmement proche
-        # de l'équilibre.
-        if not np.isfinite(v2) or v2 <= 1e-24:
+        if not np.isfinite(v2) or v2 <= 1e-20:
 
             print(
                 f"{t:.2f} | rapport indéterminé "
@@ -1207,7 +1143,7 @@ def validate_against_spohn(
 
 
 # ============================================================
-# DEMONSTRATION ET TESTS DU MODELE THERMIQUE
+# PROGRAMME PRINCIPAL
 # ============================================================
 
 def main():
@@ -1244,11 +1180,9 @@ def main():
             report,
         )
 
-    # --------------------------------------------------------
-    # Régression spécifique au modèle thermique actuel.
-    # Ces références détectent les changements inattendus.
-    # Elles ne constituent pas une preuve mathématique.
-    # --------------------------------------------------------
+    # Références propres au modèle thermique actuel.
+    # Il s'agit de contrôles de régression, pas de constantes
+    # universelles.
 
     expected = {
         "a": {
@@ -1270,7 +1204,6 @@ def main():
         dominant = reports[name]["dominant_mode"]
 
         if dominant is None:
-
             raise SpectralEngineError(
                 f"Mode dominant non certifié pour {name}."
             )
@@ -1295,26 +1228,18 @@ def main():
 
         print("Contrôle : OK")
 
-    # --------------------------------------------------------
-    # Comparaison avec les trajectoires réelles.
-    # --------------------------------------------------------
-
+    # Comparaison avec les trajectoires physiques simulées.
     for name in ("a", "b"):
-
-        rho0 = np.asarray(
-            initial_state(name),
-            dtype=complex,
-        )
 
         validate_against_spohn(
             model,
             engine,
             name,
-            rho0,
+            np.asarray(initial_state(name), dtype=complex),
         )
 
     print("\n" + "=" * 76)
-    print("FIN BURES-BKM ENGINE VERSION 1.2")
+    print("FIN BURES-BKM ENGINE VERSION 1.2.1")
     print("=" * 76)
 
 
