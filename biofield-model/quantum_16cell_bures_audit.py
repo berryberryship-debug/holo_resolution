@@ -1,252 +1,422 @@
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
 """
-BURES — ETATS THERMIQUES DU 16-CELL
+AXIOMS BASE LABS
 
-Comparaison de D² et D'² sur le 1-squelette du 16-cell.
-B' = B W.
+16-CELL — BURES ANALYTIQUE
+REDUCTION PAR ANGLES PRINCIPAUX
 
-Les poids sont des perturbations mathématiques de test,
-sans interprétation physique.
+Reprise de la numerotation originale du calcul thermique.
+
+8 sommets :
+    0 <-> 4
+    1 <-> 5
+    2 <-> 6
+    3 <-> 7
+
+24 aretes.
+Perturbation simple : (0,1).
+Perturbation antipodale : (0,1) et (4,5).
+
+Comparaison :
+    1. Formule analytique par valeurs singulieres.
+    2. Calcul direct par projecteurs.
+    3. Comparaison aux resultats thermiques historiques.
+
+Les valeurs cibles ne sont jamais injectees dans les calculs.
 """
 
-from itertools import combinations
 import numpy as np
+from itertools import combinations
+from numpy.linalg import matrix_rank
 
 
 # ============================================================
-# I. GEOMETRIE DU 16-CELL
+# PARAMETRES
 # ============================================================
 
-EDGES = [
-    (i, j)
-    for i, j in combinations(range(8), 2)
-    if j - i != 4
-]
+DELTA = 0.1
+TOL = 1e-10
+SPECTRAL_TOL = 1e-12
 
-B = np.zeros((8, 24), dtype=float)
-
-for k, (i, j) in enumerate(EDGES):
-    B[i, k] = -1.0
-    B[j, k] = 1.0
+TARGET_ONE = 0.010402144779
+TARGET_PAIR = 0.014644281102
 
 
 # ============================================================
-# II. OPERATEURS
+# 1. GEOMETRIE ORIGINALE DU 16-CELL
 # ============================================================
 
-def blocks(w):
-    """Blocs sommets et arêtes de l'opérateur pondéré."""
-    Bw = B * np.asarray(w)[None, :]
-    return Bw @ Bw.T, Bw.T @ Bw
+def build_edges():
+    edges = []
+
+    for i, j in combinations(range(8), 2):
+        # Sommets antipodaux : difference de 4
+        if j - i != 4:
+            edges.append((i, j))
+
+    return edges
 
 
-def d_squared(w):
-    """Construction de D'^2, dimension 32."""
-    V, E = blocks(w)
-    Z = np.zeros((8, 24))
-    return np.block([
-        [V, Z],
-        [Z.T, E]
-    ])
+def incidence_matrix(edges):
+    B = np.zeros((8, len(edges)), dtype=float)
+
+    for k, (i, j) in enumerate(edges):
+        B[i, k] = -1.0
+        B[j, k] = 1.0
+
+    return B
 
 
-def comm(a, b):
-    """Norme de Frobenius du commutateur."""
-    return np.linalg.norm(a @ b - b @ a)
+def edge_index(edges, a, b):
+    target = tuple(sorted((a, b)))
 
+    for k, edge in enumerate(edges):
+        if edge == target:
+            return k
 
-# ============================================================
-# III. ETATS THERMIQUES
-# ============================================================
-
-def thermal(H, t):
-    """
-    Retourne l'état thermique normalisé et sa racine carrée.
-    H doit être symétrique et t strictement positif.
-    """
-    if t <= 0:
-        raise ValueError("t doit être strictement positif.")
-
-    lam, U = np.linalg.eigh(H)
-
-    p = np.exp(-t * (lam - lam.min()))
-    p /= p.sum()
-
-    rho = (U * p) @ U.T
-    sqrt_rho = (U * np.sqrt(p)) @ U.T
-
-    return rho, sqrt_rho
+    raise ValueError("Arete introuvable : " + str(target))
 
 
 # ============================================================
-# IV. DISTANCE DE BURES — PROCRUSTES
+# 2. INVERSE DE RACINE CARREE
 # ============================================================
 
-def bures(a, b):
-    """
-    Distance de Bures par Procrustes.
+def inverse_sqrt(A):
+    A = 0.5 * (A + A.T)
 
-    a et b sont les racines carrées des états.
+    values, vectors = np.linalg.eigh(A)
 
-    Minimise :
-        ||a - b Q||_F
-
-    Q est la transformation orthogonale optimale.
-    """
-    U, _, Vh = np.linalg.svd(a.T @ b)
-
-    Q = Vh.T @ U.T
-
-    return np.linalg.norm(a - b @ Q)
-
-
-# ============================================================
-# V. PERTURBATIONS DES POIDS
-# ============================================================
-
-def antipodal(v):
-    return (v + 4) % 8
-
-
-def symmetric_weights(eps):
-    """Perturbation d'une arête et de son image antipodale."""
-    w = np.ones(24)
-
-    target = {
-        (0, 1),
-        tuple(sorted((
-            antipodal(0),
-            antipodal(1)
-        )))
-    }
-
-    for k, edge in enumerate(EDGES):
-        if edge in target:
-            w[k] += eps
-
-    return w
-
-
-def one_edge(eps):
-    """Perturbation d'une seule arête."""
-    w = np.ones(24)
-    w[EDGES.index((0, 1))] += eps
-    return w
-
-
-# ============================================================
-# VI. CONTROLES NUMERIQUES
-# ============================================================
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError("ECHEC : " + message)
-
-
-def main(t=0.3):
-
-    print("=" * 68)
-    print("16-CELL — BURES / PROCRUSTES")
-    print("=" * 68)
-
-    require(len(EDGES) == 24, "nombre d'arêtes")
-    require(B.shape == (8, 24), "dimension de B")
-
-    one = np.ones(24)
-
-    V0, E0 = blocks(one)
-    H0 = d_squared(one)
-
-    rho, sr = thermal(H0, t)
-
-    require(
-        np.isclose(np.trace(rho), 1.0, atol=1e-12),
-        "trace de l'état initial"
-    )
-
-    require(
-        np.allclose(H0, H0.T, atol=1e-12),
-        "symétrie de D²"
-    )
-
-    require(
-        np.linalg.eigvalsh(H0).min() >= -1e-10,
-        "positivité de D²"
-    )
-
-    print("\nGEOMETRIE")
-    print("Sommets :", B.shape[0])
-    print("Aretes  :", B.shape[1])
-    print("Dimension D² :", H0.shape[0])
-
-    print("\nETATS THERMIQUES")
-    print("t =", t)
-    print("Trace rho =", f"{np.trace(rho):.12f}")
-
-    for name, family in (
-        ("Une arête", one_edge),
-        ("Paire antipodale", symmetric_weights)
-    ):
-
-        print(f"\n{name}")
-        print(
-            "eps       comm.V       comm.E"
-            "       comm.rho     d_B"
+    if np.min(values) <= 0.0:
+        raise ValueError(
+            "Matrice non definie positive : "
+            + str(np.min(values))
         )
 
-        for eps in (0.0, 0.01, 0.1, 0.5):
+    result = (
+        vectors * (1.0 / np.sqrt(values))
+    ) @ vectors.T
 
-            w = family(eps)
+    return 0.5 * (result + result.T)
 
-            require(
-                np.all(w > 0),
-                "positivité des poids"
-            )
 
-            V, E = blocks(w)
-            H = d_squared(w)
+# ============================================================
+# 3. SOUS-ESPACES PONDERES
+# ============================================================
 
-            sigma, ss = thermal(H, t)
+def build_U(weights, Bred):
 
-            cv = comm(V0, V)
-            ce = comm(E0, E)
-            cr = comm(rho, sigma)
-            db = bures(sr, ss)
+    L = Bred @ np.diag(weights ** 2) @ Bred.T
 
-            require(
-                np.isclose(np.trace(sigma), 1.0, atol=1e-12),
-                "normalisation de sigma"
-            )
+    Linv = inverse_sqrt(L)
 
-            require(
-                db >= -1e-12,
-                "positivité de la distance"
-            )
+    U = (
+        np.diag(weights)
+        @ Bred.T
+        @ Linv
+    )
 
-            require(
-                np.isfinite(db),
-                "distance de Bures finie"
-            )
+    return U, L
 
-            if eps == 0.0:
-                require(
-                    db < 1e-7,
-                    "distance nulle pour eps=0"
-                )
 
-            print(
-                f"{eps:<9.2f}"
-                f"{cv:<13.3e}"
-                f"{ce:<13.3e}"
-                f"{cr:<13.3e}"
-                f"{db:.9f}"
-            )
+# ============================================================
+# 4. DISTANCE ANALYTIQUE
+# ============================================================
+
+def analytic_bures(Bred, w0, w1):
+
+    U0, L0 = build_U(w0, Bred)
+    U1, L1 = build_U(w1, Bred)
+
+    M = U0.T @ U1
+
+    sigma = np.linalg.svd(
+        M,
+        compute_uv=False
+    )
+
+    if np.min(sigma) < -1e-9:
+        raise AssertionError("Valeur singuliere negative.")
+
+    if np.max(sigma) > 1.0 + 1e-8:
+        raise AssertionError("Valeur singuliere superieure a 1.")
+
+    # Correction des seuls residus d'arrondi aux bornes.
+    sigma = np.clip(sigma, 0.0, 1.0)
+
+    total = float(np.sum(sigma))
+
+    d2 = (7.0 - total) / 9.0
+
+    distance = np.sqrt(max(0.0, d2))
+
+    return distance, sigma, U0, U1, L0, L1
+
+
+# ============================================================
+# 5. PROJECTEURS
+# ============================================================
+
+def projector(U):
+    P = np.eye(24) - U @ U.T
+    return 0.5 * (P + P.T)
+
+
+def direct_projector_bures(U0, U1):
+
+    P0 = projector(U0)
+    P1 = projector(U1)
+
+    A = P0 @ P1 @ P0
+    A = 0.5 * (A + A.T)
+
+    values = np.linalg.eigvalsh(A)
+
+    if np.min(values) < -1e-8:
+        raise AssertionError(
+            "Valeur propre negative significative."
+        )
+
+    # Les petites valeurs propres positives dues
+    # aux erreurs d'arrondi sont remplacees par zero.
+    values[np.abs(values) < SPECTRAL_TOL] = 0.0
+
+    values = np.clip(values, 0.0, 1.0)
+
+    trace_edge = float(np.sum(np.sqrt(values)))
+
+    # Contribution du bloc sommets : 1.
+    trace_total = 1.0 + trace_edge
+
+    d2 = 2.0 * (1.0 - trace_total / 18.0)
+
+    distance = np.sqrt(max(0.0, d2))
+
+    return distance, trace_edge, values
+
+
+# ============================================================
+# 6. CONTROLES STRUCTURELS
+# ============================================================
+
+def structural_audit(B, Bred, edges):
+
+    assert len(edges) == 24
+    assert B.shape == (8, 24)
+    assert Bred.shape == (7, 24)
+
+    assert matrix_rank(B) == 7
+    assert matrix_rank(Bred) == 7
+
+    degrees = np.sum(np.abs(B), axis=1)
+
+    assert np.all(degrees == 6.0)
+
+    assert np.allclose(
+        np.ones(8) @ B,
+        np.zeros(24),
+        atol=TOL
+    )
+
+    antipodal_pairs = [
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7)
+    ]
+
+    for a, b in antipodal_pairs:
+        assert tuple(sorted((a, b))) not in edges
+
+    print("\nGEOMETRIE")
+    print("Sommets :", 8)
+    print("Aretes :", 24)
+    print("Rang B :", matrix_rank(B))
+    print("Degres :", degrees.astype(int).tolist())
+    print("Antipodes : OK")
+
+
+# ============================================================
+# 7. AUDIT D'UNE PERTURBATION
+# ============================================================
+
+def run_case(name, Bred, w0, w1, target):
+
+    d_analytic, sigma, U0, U1, L0, L1 = (
+        analytic_bures(Bred, w0, w1)
+    )
+
+    d_projector, trace_edge, eigenvalues = (
+        direct_projector_bures(U0, U1)
+    )
+
+    # Orthonormalite
+    assert np.allclose(
+        U0.T @ U0,
+        np.eye(7),
+        atol=1e-9
+    )
+
+    assert np.allclose(
+        U1.T @ U1,
+        np.eye(7),
+        atol=1e-9
+    )
+
+    # Projecteurs
+    P0 = projector(U0)
+    P1 = projector(U1)
+
+    assert np.allclose(P0 @ P0, P0, atol=1e-9)
+    assert np.allclose(P1 @ P1, P1, atol=1e-9)
+
+    assert matrix_rank(P0, tol=1e-8) == 17
+    assert matrix_rank(P1, tol=1e-8) == 17
+
+    # Comparaison independante des deux representations.
+    difference = abs(d_analytic - d_projector)
+
+    print("\n" + "=" * 64)
+    print(name)
+    print("=" * 64)
+
+    print("\nVALEURS SINGULIERES")
+
+    for i, value in enumerate(sigma, 1):
+        print("sigma", i, "=", f"{value:.12f}")
+
+    print("\nSOMME SIGMA")
+    print(f"{np.sum(sigma):.12f}")
+
+    print("\nDISTANCES")
+    print("Analytique       :", f"{d_analytic:.12f}")
+    print("Projecteurs      :", f"{d_projector:.12f}")
+    print("Cible historique :", f"{target:.12f}")
+
+    print("\nECARTS")
+    print("Analytique / projecteurs :", f"{difference:.3e}")
+    print(
+        "Analytique / cible       :",
+        f"{abs(d_analytic - target):.3e}"
+    )
+
+    print("\nTRACE")
+    print("Bloc aretes :", f"{trace_edge:.12f}")
+    print("Bloc total  :", f"{1.0 + trace_edge:.12f}")
+
+    print("\nVALEURS PROPRES DU PRODUIT DES PROJECTEURS")
+    print(np.array2string(
+        eigenvalues,
+        precision=8,
+        suppress_small=True
+    ))
+
+    if difference < 1e-8:
+        print("\nACCORD ANALYTIQUE / PROJECTEURS : OK")
+    else:
+        print("\nACCORD ANALYTIQUE / PROJECTEURS : ECHEC")
+
+    if abs(d_analytic - target) < 1e-8:
+        print("CIBLE HISTORIQUE : RETROUVEE")
+    else:
+        print("CIBLE HISTORIQUE : NON RETROUVEE")
+
+    return d_analytic, difference
+
+
+# ============================================================
+# 8. PROGRAMME PRINCIPAL
+# ============================================================
+
+def main():
+
+    print("=" * 68)
+    print("16-CELL — BURES ANALYTIQUE / ANGLES PRINCIPAUX")
+    print("=" * 68)
+
+    edges = build_edges()
+    B = incidence_matrix(edges)
+
+    # Suppression de la derniere ligne.
+    Bred = B[:-1, :]
+
+    structural_audit(B, Bred, edges)
+
+    w0 = np.ones(24, dtype=float)
+
+    # Perturbation originale : une arete (0,1).
+    k1 = edge_index(edges, 0, 1)
+
+    w_one = w0.copy()
+    w_one[k1] += DELTA
+
+    # Paire antipodale originale : (0,1) et (4,5).
+    k2 = edge_index(edges, 4, 5)
+
+    w_pair = w0.copy()
+    w_pair[k1] += DELTA
+    w_pair[k2] += DELTA
+
+    print("\nPARAMETRES")
+    print("Delta :", DELTA)
+    print("Arete unique :", edges[k1])
+    print("Paire antipodale :", edges[k1], edges[k2])
+
+    # Audit des deux cas.
+    d1, err1 = run_case(
+        "UNE ARETE (0,1)",
+        Bred,
+        w0,
+        w_one,
+        TARGET_ONE
+    )
+
+    d2, err2 = run_case(
+        "PAIRE ANTIPODALE (0,1) / (4,5)",
+        Bred,
+        w0,
+        w_pair,
+        TARGET_PAIR
+    )
+
+    # Test d'identite.
+    d_identity, sigma_identity, *_ = analytic_bures(
+        Bred,
+        w0,
+        w0
+    )
+
+    assert abs(d_identity) < 1e-12
+    assert np.allclose(
+        sigma_identity,
+        np.ones(7),
+        atol=1e-10
+    )
 
     print("\n" + "=" * 68)
-    print("CONTROLES TERMINES")
+    print("TEST IDENTITE")
     print("=" * 68)
+
+    print("Distance :", f"{d_identity:.3e}")
+    print("Valeurs singulieres unitaires : OK")
+
+    # Rapport comparatif.
+    print("\n" + "=" * 68)
+    print("COMPARAISON FINALE")
+    print("=" * 68)
+
+    print("Distance une arete :", f"{d1:.12f}")
+    print("Distance paire     :", f"{d2:.12f}")
+
+    if d1 > 0.0:
+        print("Rapport paire/arete :", f"{d2 / d1:.12f}")
+
+    print("Erreur comparaison 1 :", f"{err1:.3e}")
+    print("Erreur comparaison 2 :", f"{err2:.3e}")
+
+    print("\nAUDIT TERMINE")
 
 
 if __name__ == "__main__":
