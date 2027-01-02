@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -8,7 +7,7 @@ AXIOMS BASE LABS
 16-CELL — BURES ANALYTIQUE
 REDUCTION PAR ANGLES PRINCIPAUX
 
-Reprise de la numerotation originale du calcul thermique.
+Numerotation originale du calcul thermique.
 
 8 sommets :
     0 <-> 4
@@ -53,7 +52,6 @@ def build_edges():
     edges = []
 
     for i, j in combinations(range(8), 2):
-        # Sommets antipodaux : difference de 4
         if j - i != 4:
             edges.append((i, j))
 
@@ -77,7 +75,9 @@ def edge_index(edges, a, b):
         if edge == target:
             return k
 
-    raise ValueError("Arete introuvable : " + str(target))
+    raise ValueError(
+        "Arete introuvable : " + str(target)
+    )
 
 
 # ============================================================
@@ -138,17 +138,36 @@ def analytic_bures(Bred, w0, w1):
     )
 
     if np.min(sigma) < -1e-9:
-        raise AssertionError("Valeur singuliere negative.")
+        raise AssertionError(
+            "Valeur singuliere negative."
+        )
 
     if np.max(sigma) > 1.0 + 1e-8:
-        raise AssertionError("Valeur singuliere superieure a 1.")
+        raise AssertionError(
+            "Valeur singuliere superieure a 1."
+        )
 
     # Correction des seuls residus d'arrondi aux bornes.
     sigma = np.clip(sigma, 0.0, 1.0)
 
     total = float(np.sum(sigma))
 
-    d2 = (7.0 - total) / 9.0
+    # Formule analytique :
+    # d_B^2 = (7 - somme(sigma)) / 9
+    residual = 7.0 - total
+
+    if residual < -SPECTRAL_TOL:
+        raise AssertionError(
+            "Residuel spectral negatif significatif : "
+            + str(residual)
+        )
+
+    # Identite numerique :
+    # neutralisation d'un residu d'arrondi uniquement.
+    if abs(residual) < SPECTRAL_TOL:
+        residual = 0.0
+
+    d2 = residual / 9.0
 
     distance = np.sqrt(max(0.0, d2))
 
@@ -179,9 +198,9 @@ def direct_projector_bures(U0, U1):
             "Valeur propre negative significative."
         )
 
-    # Les petites valeurs propres positives dues
-    # aux erreurs d'arrondi sont remplacees par zero.
-    values[np.abs(values) < SPECTRAL_TOL] = 0.0
+    values[
+        np.abs(values) < SPECTRAL_TOL
+    ] = 0.0
 
     values = np.clip(values, 0.0, 1.0)
 
@@ -191,6 +210,10 @@ def direct_projector_bures(U0, U1):
     trace_total = 1.0 + trace_edge
 
     d2 = 2.0 * (1.0 - trace_total / 18.0)
+
+    # Protection contre les residus numeriques.
+    if abs(d2) < SPECTRAL_TOL:
+        d2 = 0.0
 
     distance = np.sqrt(max(0.0, d2))
 
@@ -269,13 +292,21 @@ def run_case(name, Bred, w0, w1, target):
     P0 = projector(U0)
     P1 = projector(U1)
 
-    assert np.allclose(P0 @ P0, P0, atol=1e-9)
-    assert np.allclose(P1 @ P1, P1, atol=1e-9)
+    assert np.allclose(
+        P0 @ P0,
+        P0,
+        atol=1e-9
+    )
+
+    assert np.allclose(
+        P1 @ P1,
+        P1,
+        atol=1e-9
+    )
 
     assert matrix_rank(P0, tol=1e-8) == 17
     assert matrix_rank(P1, tol=1e-8) == 17
 
-    # Comparaison independante des deux representations.
     difference = abs(d_analytic - d_projector)
 
     print("\n" + "=" * 64)
@@ -285,7 +316,12 @@ def run_case(name, Bred, w0, w1, target):
     print("\nVALEURS SINGULIERES")
 
     for i, value in enumerate(sigma, 1):
-        print("sigma", i, "=", f"{value:.12f}")
+        print(
+            "sigma",
+            i,
+            "=",
+            f"{value:.12f}"
+        )
 
     print("\nSOMME SIGMA")
     print(f"{np.sum(sigma):.12f}")
@@ -296,7 +332,11 @@ def run_case(name, Bred, w0, w1, target):
     print("Cible historique :", f"{target:.12f}")
 
     print("\nECARTS")
-    print("Analytique / projecteurs :", f"{difference:.3e}")
+    print(
+        "Analytique / projecteurs :",
+        f"{difference:.3e}"
+    )
+
     print(
         "Analytique / cible       :",
         f"{abs(d_analytic - target):.3e}"
@@ -307,6 +347,7 @@ def run_case(name, Bred, w0, w1, target):
     print("Bloc total  :", f"{1.0 + trace_edge:.12f}")
 
     print("\nVALEURS PROPRES DU PRODUIT DES PROJECTEURS")
+
     print(np.array2string(
         eigenvalues,
         precision=8,
@@ -314,9 +355,13 @@ def run_case(name, Bred, w0, w1, target):
     ))
 
     if difference < 1e-8:
-        print("\nACCORD ANALYTIQUE / PROJECTEURS : OK")
+        print(
+            "\nACCORD ANALYTIQUE / PROJECTEURS : OK"
+        )
     else:
-        print("\nACCORD ANALYTIQUE / PROJECTEURS : ECHEC")
+        print(
+            "\nACCORD ANALYTIQUE / PROJECTEURS : ECHEC"
+        )
 
     if abs(d_analytic - target) < 1e-8:
         print("CIBLE HISTORIQUE : RETROUVEE")
@@ -327,7 +372,44 @@ def run_case(name, Bred, w0, w1, target):
 
 
 # ============================================================
-# 8. PROGRAMME PRINCIPAL
+# 8. TEST D'IDENTITE
+# ============================================================
+
+def identity_audit(Bred, weights):
+
+    distance, sigma, *_ = analytic_bures(
+        Bred,
+        weights,
+        weights
+    )
+
+    residual = abs(
+        7.0 - float(np.sum(sigma))
+    )
+
+    print("\n" + "=" * 68)
+    print("TEST IDENTITE")
+    print("=" * 68)
+
+    print("Residuel spectral :", f"{residual:.3e}")
+    print("Distance calculee :", f"{distance:.3e}")
+
+    assert residual < 1e-12
+
+    assert np.allclose(
+        sigma,
+        np.ones(7),
+        atol=1e-10
+    )
+
+    assert distance == 0.0
+
+    print("Valeurs singulieres unitaires : OK")
+    print("Identite spectrale : OK")
+
+
+# ============================================================
+# 9. PROGRAMME PRINCIPAL
 # ============================================================
 
 def main():
@@ -342,7 +424,11 @@ def main():
     # Suppression de la derniere ligne.
     Bred = B[:-1, :]
 
-    structural_audit(B, Bred, edges)
+    structural_audit(
+        B,
+        Bred,
+        edges
+    )
 
     w0 = np.ones(24, dtype=float)
 
@@ -362,7 +448,11 @@ def main():
     print("\nPARAMETRES")
     print("Delta :", DELTA)
     print("Arete unique :", edges[k1])
-    print("Paire antipodale :", edges[k1], edges[k2])
+    print(
+        "Paire antipodale :",
+        edges[k1],
+        edges[k2]
+    )
 
     # Audit des deux cas.
     d1, err1 = run_case(
@@ -381,26 +471,11 @@ def main():
         TARGET_PAIR
     )
 
-    # Test d'identite.
-    d_identity, sigma_identity, *_ = analytic_bures(
+    # Test d'identite numeriquement robuste.
+    identity_audit(
         Bred,
-        w0,
         w0
     )
-
-    assert abs(d_identity) < 1e-12
-    assert np.allclose(
-        sigma_identity,
-        np.ones(7),
-        atol=1e-10
-    )
-
-    print("\n" + "=" * 68)
-    print("TEST IDENTITE")
-    print("=" * 68)
-
-    print("Distance :", f"{d_identity:.3e}")
-    print("Valeurs singulieres unitaires : OK")
 
     # Rapport comparatif.
     print("\n" + "=" * 68)
@@ -411,7 +486,10 @@ def main():
     print("Distance paire     :", f"{d2:.12f}")
 
     if d1 > 0.0:
-        print("Rapport paire/arete :", f"{d2 / d1:.12f}")
+        print(
+            "Rapport paire/arete :",
+            f"{d2 / d1:.12f}"
+        )
 
     print("Erreur comparaison 1 :", f"{err1:.3e}")
     print("Erreur comparaison 2 :", f"{err2:.3e}")
